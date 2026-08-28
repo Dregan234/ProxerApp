@@ -1,6 +1,8 @@
 package me.proxer.tv
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
+import io.reactivex.Completable
 import io.reactivex.android.schedulers.AndroidSchedulers
 import io.reactivex.disposables.CompositeDisposable
 import io.reactivex.schedulers.Schedulers
@@ -17,13 +19,24 @@ import me.proxer.library.ProxerApi
 import me.proxer.library.ProxerException
 import me.proxer.library.ProxerException.ServerErrorType
 import me.proxer.library.enums.AnimeLanguage
+import me.proxer.tv.aniskip.AniListApi
+import me.proxer.tv.aniskip.AniSkipApi
+import me.proxer.tv.aniskip.SkipTime
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+private const val MAX_SKIP_TIMES_RETRIES = 1
+private const val SKIP_TIMES_RETRY_DELAY_SECONDS = 3L
+private const val SKIP_TIMES_TAG = "SkipTimes"
 
 class TvViewModel(
     private val api: ProxerApi,
-    val storage: StorageHelper
+    val storage: StorageHelper,
+    aniListApi: AniListApi,
+    aniSkipApi: AniSkipApi
 ) : ViewModel() {
 
-    private val repository = TvRepository(api)
+    private val repository = TvRepository(api, aniListApi, aniSkipApi)
     private val disposables = CompositeDisposable()
     private val knownAnime = mutableMapOf<String, TvAnime>()
     private val pendingBookmarkAdvances = mutableMapOf<String, Int>()
@@ -52,6 +65,9 @@ class TvViewModel(
     private val _resolution = MutableStateFlow<StreamResolutionResult?>(null)
     val resolution: StateFlow<StreamResolutionResult?> = _resolution.asStateFlow()
 
+    private val _skipTimes = MutableStateFlow<List<SkipTime>>(emptyList())
+    val skipTimes: StateFlow<List<SkipTime>> = _skipTimes.asStateFlow()
+
     private val _episodes = MutableStateFlow<List<TvEpisode>>(emptyList())
     val episodes: StateFlow<List<TvEpisode>> = _episodes.asStateFlow()
 
@@ -68,6 +84,8 @@ class TvViewModel(
     val twoFactorEnabled: StateFlow<Boolean> = _twoFactorEnabled.asStateFlow()
 
     private var loginUsername = ""
+    private var skipRequestId = 0
+    private var skipTimesRetryCount = 0
 
     init {
         if (storage.isLoggedIn) loadBookmarks()
@@ -257,6 +275,87 @@ class TvViewModel(
         )
     }
 
+    fun loadSkipTimes(entryId: String, episode: Int, episodeLengthSeconds: Int) {
+        skipRequestId++
+        skipTimesRetryCount = 0
+        _skipTimes.value = emptyList()
+        requestSkipTimes(entryId, episode, episodeLengthSeconds, skipRequestId)
+    }
+
+    private fun requestSkipTimes(entryId: String, episode: Int, episodeLengthSeconds: Int, requestId: Int) {
+        disposables.add(
+            repository.resolveAniSkipMapping(entryId)
+                .flatMap { mapping -> repository.skipTimes(mapping, episode, episodeLengthSeconds).toMaybe() }
+                .toSingle(emptyList())
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(
+                    { result ->
+                        if (requestId == skipRequestId) {
+                            if (result.isNotEmpty()) {
+                                skipTimesRetryCount = 0
+                                _skipTimes.value = result
+                                Log.d(
+                                    SKIP_TIMES_TAG,
+                                    "skip times: ${result.size} entries for entry $entryId ep $episode"
+                                )
+                            } else {
+                                _skipTimes.value = emptyList()
+                                Log.d(
+                                    SKIP_TIMES_TAG,
+                                    "skip times: empty (no data) for entry $entryId ep $episode"
+                                )
+                            }
+                        }
+                    },
+                    { error ->
+                        if (requestId == skipRequestId) {
+                            if (error.isTransient()) {
+                                Log.d(
+                                    SKIP_TIMES_TAG,
+                                    "skip times: transient failure, retrying (entry $entryId ep $episode)",
+                                    error
+                                )
+                                retrySkipTimes(entryId, episode, episodeLengthSeconds, requestId)
+                            } else {
+                                _skipTimes.value = emptyList()
+                                Log.e(
+                                    SKIP_TIMES_TAG,
+                                    "skip times: terminal failure (entry $entryId ep $episode)",
+                                    error
+                                )
+                            }
+                        }
+                    }
+                )
+        )
+    }
+
+    private fun retrySkipTimes(entryId: String, episode: Int, episodeLengthSeconds: Int, requestId: Int) {
+        if (skipTimesRetryCount < MAX_SKIP_TIMES_RETRIES) {
+            skipTimesRetryCount++
+            disposables.add(
+                Completable.timer(SKIP_TIMES_RETRY_DELAY_SECONDS, TimeUnit.SECONDS)
+                    .subscribeOn(Schedulers.computation())
+                    .observeOn(AndroidSchedulers.mainThread())
+                    .subscribe { requestSkipTimes(entryId, episode, episodeLengthSeconds, requestId) }
+            )
+        } else {
+            _skipTimes.value = emptyList()
+        }
+    }
+
+    private fun Throwable.isTransient(): Boolean = when (this) {
+        is IOException -> true
+        is ProxerException -> when (errorType) {
+            ProxerException.ErrorType.IO,
+            ProxerException.ErrorType.TIMEOUT,
+            ProxerException.ErrorType.SERVER -> true
+            else -> false
+        }
+        else -> false
+    }
+
     fun login(username: String, password: String, secretKey: String, onSuccess: () -> Unit) {
         if (username.isBlank() || password.isBlank()) {
             _error.value = "Benutzername und Passwort werden benötigt."
@@ -312,6 +411,7 @@ class TvViewModel(
     }
 
     override fun onCleared() {
+        skipRequestId++
         disposables.clear()
         super.onCleared()
     }

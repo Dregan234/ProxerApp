@@ -7,12 +7,16 @@ import me.proxer.app.util.data.StorageHelper
 import me.proxer.library.ProxerApi
 import me.proxer.tv.ProxerTvApp
 import me.proxer.tv.TvDataMigration
+import me.proxer.tv.aniskip.AniListApi
+import me.proxer.tv.aniskip.AniSkipApi
 import org.koin.android.ext.android.inject
 
 class MainActivity : BaseActivity() {
 
     private val api by inject<ProxerApi>()
     private val storage by inject<StorageHelper>()
+    private val aniListApi by inject<AniListApi>()
+    private val aniSkipApi by inject<AniSkipApi>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -22,6 +26,8 @@ class MainActivity : BaseActivity() {
             ProxerTvApp(
                 api = api,
                 storage = storage,
+                aniListApi = aniListApi,
+                aniSkipApi = aniSkipApi,
                 initialRoute = intent.data?.pathSegments?.let { segments ->
                     when (segments.firstOrNull()) {
                         "info" -> segments.getOrNull(1)?.let { "info/${encode(it)}/0" }

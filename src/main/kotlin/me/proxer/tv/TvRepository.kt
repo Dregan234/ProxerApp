@@ -1,5 +1,7 @@
 package me.proxer.tv
 
+import io.reactivex.Flowable
+import io.reactivex.Maybe
 import io.reactivex.Single
 import me.proxer.app.anime.resolver.StreamResolutionResult
 import me.proxer.app.anime.resolver.StreamResolverFactory
@@ -13,8 +15,20 @@ import me.proxer.library.enums.MediaLanguage
 import me.proxer.library.enums.MediaSearchSortCriteria
 import me.proxer.library.enums.MediaType
 import me.proxer.library.util.ProxerUrls
+import me.proxer.tv.aniskip.AniListApi
+import me.proxer.tv.aniskip.AniSkipApi
+import me.proxer.tv.aniskip.AniSkipMapping
+import me.proxer.tv.aniskip.RelationRuleRange
+import me.proxer.tv.aniskip.SkipTime
+import me.proxer.tv.aniskip.TitleCandidate
+import me.proxer.tv.aniskip.TitleMatcher
+import java.util.concurrent.TimeUnit
 
-class TvRepository(private val api: ProxerApi) {
+class TvRepository(
+    private val api: ProxerApi,
+    private val aniListApi: AniListApi,
+    private val aniSkipApi: AniSkipApi
+) {
 
     fun search(query: String, page: Int): Single<List<TvAnime>> = api.list.mediaSearch()
         .sort(MediaSearchSortCriteria.NAME)
@@ -104,6 +118,59 @@ class TvRepository(private val api: ProxerApi) {
                 genres = entry.genres.map { it.name }
             )
         }
+
+    fun resolveAniSkipMapping(entryId: String): Maybe<AniSkipMapping> {
+        return api.info.entry(entryId)
+            .buildSingle()
+            .flatMapMaybe { entry ->
+                val titles = listOf(entry.name) + entry.synonyms.map { it.name }
+                aniListApi.search(entry.name)
+                    .retrySearch()
+                    .onErrorReturnItem(emptyList())
+                    .flatMapMaybe { candidates ->
+                        val match = TitleMatcher.bestMatch(titles, candidates)
+                        if (match == null) {
+                            Maybe.empty()
+                        } else {
+                            aniSkipApi.relationRules(match.malId)
+                                .onErrorReturnItem(emptyList())
+                                .map { rules -> AniSkipMapping(match.malId, rules) }
+                                .toMaybe()
+                        }
+                    }
+            }
+            .onErrorResumeNext { _: Throwable -> Maybe.empty() }
+    }
+
+    fun skipTimes(mapping: AniSkipMapping, episode: Int, episodeLengthSeconds: Int): Single<List<SkipTime>> {
+        val target = mapping.redirectEpisode(episode)
+        return aniSkipApi.skipTimes(target.malId, target.episode, episodeLengthSeconds)
+    }
+
+    private fun AniSkipMapping.redirectEpisode(episode: Int): AniSkipEpisode {
+        val rule = relationRules.firstOrNull { it.from.contains(episode) }
+        return when {
+            rule == null -> AniSkipEpisode(malId, episode)
+            rule.to.end != null && rule.to.start + episode - rule.from.start > rule.to.end -> {
+                AniSkipEpisode(malId, episode)
+            }
+            else -> AniSkipEpisode(rule.to.malId, rule.to.start + episode - rule.from.start)
+        }
+    }
+
+    private fun RelationRuleRange.contains(episode: Int): Boolean =
+        episode >= start && (end == null || episode <= end)
+
+    private fun Single<List<TitleCandidate>>.retrySearch(attempts: Int = 3): Single<List<TitleCandidate>> {
+        return retryWhen { errors ->
+            errors.zipWith(Flowable.range(1, attempts - 1)) { _, retryCount -> retryCount }
+                .flatMap { retryCount ->
+                    Flowable.timer(retryCount.toLong() * 2L, TimeUnit.SECONDS)
+                }
+        }
+    }
+
+    private data class AniSkipEpisode(val malId: Long, val episode: Int)
 
     companion object {
         const val PAGE_SIZE = 30

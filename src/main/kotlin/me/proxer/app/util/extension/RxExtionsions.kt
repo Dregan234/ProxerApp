@@ -27,7 +27,7 @@ inline fun Observer<*>.checkMainThread(): Boolean {
         false
     } else {
         true
-}
+    }
 }
 
 inline fun <T> Observable<T>.subscribeAndLogErrors(

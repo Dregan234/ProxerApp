@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -112,8 +113,12 @@ import me.proxer.app.anime.resolver.StreamResolutionResult
 import me.proxer.app.util.data.StorageHelper
 import me.proxer.library.ProxerApi
 import me.proxer.library.enums.AnimeLanguage
+import me.proxer.tv.aniskip.AniListApi
+import me.proxer.tv.aniskip.AniSkipApi
+import me.proxer.tv.aniskip.SkipTime
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import kotlin.math.roundToInt
 
 private const val SEARCH_ROUTE = "search"
 private const val BOOKMARKS_ROUTE = "bookmarks"
@@ -126,13 +131,15 @@ private const val NEXT_EPISODE_THRESHOLD = 0.9f
 fun ProxerTvApp(
     api: ProxerApi,
     storage: StorageHelper,
+    aniListApi: AniListApi,
+    aniSkipApi: AniSkipApi,
     initialRoute: String? = null
 ) {
     val factory = remember(api, storage) {
         object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                TvViewModel(api, storage) as T
+                TvViewModel(api, storage, aniListApi, aniSkipApi) as T
         }
     }
     val viewModel: TvViewModel = viewModel(factory = factory)
@@ -665,6 +672,7 @@ private fun WatchScreen(
 ) {
     val sources by viewModel.sources.collectAsStateCompat()
     val resolution by viewModel.resolution.collectAsStateCompat()
+    val skipTimes by viewModel.skipTimes.collectAsStateCompat()
     val loading by viewModel.isLoading.collectAsStateCompat()
     val error by viewModel.error.collectAsStateCompat()
 
@@ -678,6 +686,8 @@ private fun WatchScreen(
                 episode,
                 language,
                 viewModel.storage,
+                skipTimes,
+                onLoadSkipTimes = { length -> viewModel.loadSkipTimes(id, episode, length) },
                 onProgress = { viewModel.advanceBookmarkIfNeeded(id, episode, language) },
                 onCompleted = { viewModel.advanceBookmarkIfNeeded(id, episode + 1, language) }
             )
@@ -754,6 +764,8 @@ private fun Media3VideoPlayer(
     episode: Int,
     language: AnimeLanguage,
     storage: StorageHelper,
+    skipTimes: List<SkipTime>,
+    onLoadSkipTimes: (Int) -> Unit,
     onProgress: () -> Unit,
     onCompleted: () -> Unit
 ) {
@@ -765,6 +777,7 @@ private fun Media3VideoPlayer(
         mutableStateOf<Boolean?>(if (savedPosition > 30_000L) null else true)
     }
     val playerFocusRequester = remember { FocusRequester() }
+    val skipButtonFocusRequester = remember { FocusRequester() }
     var feedbackIcon by remember { mutableStateOf<ImageVector?>(null) }
     var feedbackText by remember { mutableStateOf<String?>(null) }
     var feedbackGeneration by remember { mutableIntStateOf(0) }
@@ -773,6 +786,10 @@ private fun Media3VideoPlayer(
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
     var advancedToNext by remember { mutableStateOf(false) }
+    var skipTimesRequested by remember(video.url.toString(), id, episode) { mutableStateOf(false) }
+    val activeSkipTime = skipTimes.firstOrNull { time ->
+        position >= time.startTimeMs && position < time.endTimeMs
+    }
     val activity = remember(context) {
         var current: Context = context
         while (current is ContextWrapper && current !is Activity) {
@@ -834,6 +851,10 @@ private fun Media3VideoPlayer(
             delay(1_000)
             position = player.currentPosition
             duration = player.duration
+            if (!skipTimesRequested) {
+                skipTimesRequested = true
+                onLoadSkipTimes((duration / 1_000.0).roundToInt())
+            }
             if (player.currentPosition >= 30_000L) onProgress()
             if (duration > 0L && position >= duration * NEXT_EPISODE_THRESHOLD && !advancedToNext) {
                 advancedToNext = true
@@ -852,6 +873,14 @@ private fun Media3VideoPlayer(
     LaunchedEffect(resumeDecision) {
         if (resumeDecision != null) {
             delay(100)
+            playerFocusRequester.requestFocus()
+        }
+    }
+
+    LaunchedEffect(activeSkipTime?.startTimeMs, activeSkipTime?.endTimeMs) {
+        if (activeSkipTime != null) {
+            skipButtonFocusRequester.requestFocus()
+        } else {
             playerFocusRequester.requestFocus()
         }
     }
@@ -1008,6 +1037,29 @@ private fun Media3VideoPlayer(
                         )
                     }
                 }
+            }
+        }
+        activeSkipTime?.let { skipTime ->
+            Button(
+                onClick = {
+                    player.seekTo(skipTime.endTimeMs)
+                    playerFocusRequester.requestFocus()
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF2A2A2A).copy(alpha = 0.85f),
+                    contentColor = Color.White
+                ),
+                shape = RoundedCornerShape(6.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 32.dp, bottom = 72.dp)
+                    .focusRequester(skipButtonFocusRequester)
+            ) {
+                Text(
+                    text = if (skipTime.type == "op") "Intro überspringen" else "Outro überspringen",
+                    style = MaterialTheme.typography.bodyMedium
+                )
             }
         }
         if (resumeDecision == null) {

@@ -25,6 +25,8 @@ import me.proxer.app.util.http.UserAgentInterceptor
 import me.proxer.app.util.logging.HttpTimberLogger
 import me.proxer.library.LoginTokenManager
 import me.proxer.library.ProxerApi
+import me.proxer.tv.aniskip.AniListApi
+import me.proxer.tv.aniskip.AniSkipApi
 import okhttp3.Cache
 import okhttp3.ConnectionSpec
 import okhttp3.OkHttpClient
@@ -151,6 +153,9 @@ private val applicationModules = module {
             .moshi(get())
             .build()
     }
+
+    single { AniListApi(get(), get()) }
+    single { AniSkipApi(get(), get()) }
 
     single { Validators(get(), get()) }
 
