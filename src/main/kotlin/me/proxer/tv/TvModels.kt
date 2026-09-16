@@ -37,5 +37,6 @@ data class TvInfo(
     val description: String,
     val state: String,
     val rating: Float,
-    val genres: List<String>
+    val genres: List<String>,
+    val episodeAmount: Int
 )

@@ -689,7 +689,7 @@ private fun WatchScreen(
                 skipTimes,
                 onLoadSkipTimes = { length -> viewModel.loadSkipTimes(id, episode, length) },
                 onProgress = { viewModel.advanceBookmarkIfNeeded(id, episode, language) },
-                onCompleted = { viewModel.advanceBookmarkIfNeeded(id, episode + 1, language) }
+                onCompleted = { viewModel.handleEpisodeCompleted(id, episode, language) }
             )
         }
         is StreamResolutionResult.App -> {

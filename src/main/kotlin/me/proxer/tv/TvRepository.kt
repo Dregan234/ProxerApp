@@ -74,6 +74,10 @@ class TvRepository(
         .setBookmark(entryId, episode, language, Category.ANIME)
         .buildSingle()
 
+    fun markAsFinished(entryId: String) = api.info
+        .markAsFinished(entryId)
+        .buildSingle()
+
     fun streams(entryId: String, episode: Int, language: AnimeLanguage): Single<List<TvSource>> = api.anime
         .streams(entryId, episode, language)
         .includeProxerStreams(true)
@@ -115,7 +119,8 @@ class TvRepository(
                 description = entry.description,
                 state = entry.state.toString(),
                 rating = entry.rating,
-                genres = entry.genres.map { it.name }
+                genres = entry.genres.map { it.name },
+                episodeAmount = entry.episodeAmount
             )
         }
 

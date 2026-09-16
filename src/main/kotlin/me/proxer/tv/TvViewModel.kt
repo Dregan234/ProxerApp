@@ -40,6 +40,7 @@ class TvViewModel(
     private val disposables = CompositeDisposable()
     private val knownAnime = mutableMapOf<String, TvAnime>()
     private val pendingBookmarkAdvances = mutableMapOf<String, Int>()
+    private val pendingFinish = mutableSetOf<String>()
     private var searchPage = 0
     private var activeSearchQuery = ""
     private var canLoadMore = true
@@ -177,6 +178,29 @@ class TvViewModel(
                     { _error.value = it.message ?: "Die Merkliste konnte nicht geladen werden." }
                 )
         )
+    }
+
+    fun handleEpisodeCompleted(entryId: String, episode: Int, language: AnimeLanguage) {
+        advanceBookmarkIfNeeded(entryId, episode + 1, language)
+
+        if (isLastEpisode(entryId, episode) && pendingFinish.add(entryId)) {
+            disposables.add(
+                repository.markAsFinished(entryId)
+                    .subscribeOn(Schedulers.io())
+                    .observeOn(AndroidSchedulers.mainThread())
+                    .subscribe(
+                        { pendingFinish.remove(entryId) },
+                        { pendingFinish.remove(entryId) }
+                    )
+            )
+        }
+    }
+
+    private fun isLastEpisode(entryId: String, episode: Int): Boolean {
+        val total = _info.value?.episodeAmount?.takeIf { it > 0 }
+            ?: _episodes.value.maxOfOrNull { it.number }
+            ?: return false
+        return episode >= total
     }
 
     fun advanceBookmarkIfNeeded(entryId: String, episode: Int, language: AnimeLanguage) {
