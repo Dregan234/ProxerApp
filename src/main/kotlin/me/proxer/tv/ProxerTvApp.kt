@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -70,6 +71,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -97,6 +99,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -787,6 +790,7 @@ private fun Media3VideoPlayer(
     var duration by remember { mutableLongStateOf(0L) }
     var advancedToNext by remember { mutableStateOf(false) }
     var skipTimesRequested by remember(video.url.toString(), id, episode) { mutableStateOf(false) }
+    var videoAspectRatio by remember(video.url.toString()) { mutableFloatStateOf(0f) }
     val activeSkipTime = skipTimes.firstOrNull { time ->
         position >= time.startTimeMs && position < time.endTimeMs
     }
@@ -818,6 +822,20 @@ private fun Media3VideoPlayer(
                 if (playbackState == Player.STATE_ENDED) {
                     storage.putLastAnimePosition(id, episode, language, 0L)
                     onCompleted()
+                }
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                val width = videoSize.width.toFloat()
+                val height = videoSize.height.toFloat()
+                if (width <= 0f || height <= 0f) return
+                val pixelRatio = videoSize.pixelWidthHeightRatio.takeIf { it > 0f } ?: 1f
+                videoAspectRatio = if (videoSize.unappliedRotationDegrees == 90 ||
+                    videoSize.unappliedRotationDegrees == 270
+                ) {
+                    (height * pixelRatio) / width
+                } else {
+                    (width * pixelRatio) / height
                 }
             }
 
@@ -962,11 +980,20 @@ private fun Media3VideoPlayer(
                 }
             }
     ) {
-        AndroidView(
-            factory = { SurfaceView(it).also { surface -> player.setVideoSurfaceView(surface) } },
-            update = { player.setVideoSurfaceView(it) },
-            modifier = Modifier.fillMaxSize()
-        )
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            AndroidView(
+                factory = { SurfaceView(it).also { surface -> player.setVideoSurfaceView(surface) } },
+                update = { player.setVideoSurfaceView(it) },
+                modifier = if (videoAspectRatio > 0f) {
+                    Modifier.aspectRatio(videoAspectRatio)
+                } else {
+                    Modifier.fillMaxSize()
+                }
+            )
+        }
         feedbackIcon?.let { icon ->
             Icon(
                 imageVector = icon,
