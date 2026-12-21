@@ -1,10 +1,13 @@
 @file:Suppress("FunctionNaming")
+@file:OptIn(ExperimentalLayoutApi::class)
 
 package me.proxer.tv.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +23,7 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -27,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -40,16 +45,21 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import me.proxer.tv.TvAnime
 import me.proxer.tv.TvViewModel
 import me.proxer.tv.ui.components.TvEmptyState
 import me.proxer.tv.ui.components.TvErrorState
-import me.proxer.tv.ui.components.TvLoadingState
+import me.proxer.tv.ui.components.TvFilterChip
 import me.proxer.tv.ui.components.TvPosterCard
+import me.proxer.tv.ui.components.TvPosterGridSkeleton
 import me.proxer.tv.ui.components.TvPrimaryButton
 import me.proxer.tv.ui.components.TvTextField
 import me.proxer.tv.ui.label
 import me.proxer.tv.ui.ratingLabel
+import me.proxer.tv.ui.theme.TvDimens
+
+private const val SEARCH_GRID_COLUMNS = 4
 
 @Composable
 fun SearchScreen(
@@ -61,10 +71,12 @@ fun SearchScreen(
     val loading by viewModel.isLoading.collectAsState()
     val loadingMore by viewModel.isLoadingMore.collectAsState()
     val error by viewModel.error.collectAsState()
+    val recentSearches by viewModel.recentSearches.collectAsState()
 
     val gridState = rememberLazyGridState()
     val searchFieldRequester = remember { FocusRequester() }
     val searchButtonRequester = remember { FocusRequester() }
+    val scope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
     var focusedIndex by rememberSaveable { mutableIntStateOf(-1) }
     var pendingFocusIndex by remember { mutableIntStateOf(-1) }
@@ -118,9 +130,15 @@ fun SearchScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 32.dp, vertical = 24.dp)
+            .padding(horizontal = TvDimens.ScreenHorizontal, vertical = TvDimens.ScreenVertical)
     ) {
         Text("Suche", style = MaterialTheme.typography.headlineLarge)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "Finde Anime nach Titel und starte direkt in die Details.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
         Spacer(Modifier.height(18.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -137,9 +155,10 @@ fun SearchScreen(
                     searchFieldFocused = focused
                     if (focused) focusedIndex = -1
                 },
-                imeAction = ImeAction.Search
+                imeAction = ImeAction.Search,
+                leadingIcon = Icons.Default.Search
             )
-            Spacer(Modifier.size(16.dp))
+            Spacer(Modifier.size(14.dp))
             TvPrimaryButton(
                 text = "Suchen",
                 onClick = {
@@ -161,11 +180,45 @@ fun SearchScreen(
             Spacer(Modifier.height(8.dp))
             Text(
                 text = "OK drücken, um die Bildschirmtastatur zu öffnen.",
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        Spacer(Modifier.height(24.dp))
+        if (query.isBlank() && recentSearches.isNotEmpty()) {
+            Spacer(Modifier.height(18.dp))
+            Text(
+                text = "ZULETZT GESUCHT",
+                style = MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
+            )
+            Spacer(Modifier.height(10.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                recentSearches.forEach { term ->
+                    TvFilterChip(
+                        label = term,
+                        selected = false,
+                        onClick = {
+                            query = term
+                            submitSearch()
+                        }
+                    )
+                }
+                TvFilterChip(
+                    label = "Verlauf löschen",
+                    selected = false,
+                    onClick = {
+                        viewModel.clearRecentSearches()
+                        scope.launch {
+                            delay(80)
+                            runCatching { searchButtonRequester.requestFocus() }
+                        }
+                    }
+                )
+            }
+        }
+        Spacer(Modifier.height(20.dp))
 
         if (hasSearched && error != null && results.isNotEmpty()) {
             Text(
@@ -177,7 +230,11 @@ fun SearchScreen(
         }
 
         when {
-            loading && results.isEmpty() -> TvLoadingState(message = "Suche läuft …")
+            loading && results.isEmpty() -> TvPosterGridSkeleton(
+                columns = SEARCH_GRID_COLUMNS,
+                rows = 3,
+                modifier = Modifier.fillMaxWidth()
+            )
             hasSearched && error != null && results.isEmpty() -> TvErrorState(
                 message = error.orEmpty(),
                 onRetry = { submitSearch() }
@@ -190,14 +247,14 @@ fun SearchScreen(
                 }
             )
             else -> LazyVerticalGrid(
-                columns = GridCells.Adaptive(140.dp),
+                columns = GridCells.Fixed(SEARCH_GRID_COLUMNS),
                 state = gridState,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                contentPadding = PaddingValues(bottom = 36.dp, top = 8.dp),
+                contentPadding = PaddingValues(bottom = 36.dp, top = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
                 itemsIndexed(results, key = { _, item -> item.id }) { index, anime ->
                     val requester = remember(anime.id) { FocusRequester() }
@@ -229,17 +286,26 @@ fun SearchScreen(
                             .fillMaxWidth()
                             .focusRequester(requester)
                             .onFocusChanged { if (it.isFocused) focusedIndex = index },
-                        width = 140.dp
+                        width = TvDimens.SearchPosterWidth,
+                        fillWidth = true
                     )
                 }
                 if (loadingMore) {
                     item(key = "loading-more", span = { GridItemSpan(maxLineSpan) }) {
-                        Box(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(64.dp),
-                            contentAlignment = Alignment.Center
+                                .height(56.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(Modifier.size(10.dp))
                             Text(
                                 text = "Weitere Ergebnisse werden geladen …",
                                 style = MaterialTheme.typography.bodyMedium,

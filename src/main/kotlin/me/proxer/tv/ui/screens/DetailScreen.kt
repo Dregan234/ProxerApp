@@ -12,18 +12,28 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -37,6 +47,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -46,10 +58,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.Glow
+import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Tab
 import androidx.tv.material3.TabRow
@@ -69,20 +83,31 @@ import me.proxer.tv.TvViewModel
 import me.proxer.tv.ui.components.TvCardShape
 import me.proxer.tv.ui.components.TvChoiceDialog
 import me.proxer.tv.ui.components.TvEmptyState
+import me.proxer.tv.ui.components.TvEpisodeGridSkeleton
 import me.proxer.tv.ui.components.TvErrorState
-import me.proxer.tv.ui.components.TvLoadingState
+import me.proxer.tv.ui.components.TvMessageDialog
+import me.proxer.tv.ui.components.TvOutlinedButton
 import me.proxer.tv.ui.components.TvPosterCard
 import me.proxer.tv.ui.components.TvPrimaryButton
 import me.proxer.tv.ui.components.TvSectionHeader
+import me.proxer.tv.ui.components.TvSkeletonBox
+import me.proxer.tv.ui.components.TvSkeletonPosterCard
+import me.proxer.tv.ui.components.rememberShimmerBrush
 import me.proxer.tv.ui.label
 import me.proxer.tv.ui.ratingLabel
+import me.proxer.tv.ui.theme.ProxerSurfaceElevated
+import me.proxer.tv.ui.theme.TvDimens
 
 private const val PRIMARY_ACTION_KEY = "primary_action"
+private const val WATCHLIST_ACTION_KEY = "watchlist_action"
 private const val TAB_INFO_KEY = "tab_info"
 private const val TAB_EPISODES_KEY = "tab_episodes"
 private const val EPISODE_PREFIX = "episode:"
 private const val RELATION_PREFIX = "relation:"
 private const val RECOMMENDATION_PREFIX = "recommendation:"
+private const val DETAIL_HERO_HEIGHT = 300
+private const val DETAIL_HERO_POSTER_WIDTH = 144
+private const val EPISODE_COLUMNS = 6
 
 @Composable
 fun DetailScreen(
@@ -101,9 +126,13 @@ fun DetailScreen(
     val relations by viewModel.relations.collectAsState()
     val recommendations by viewModel.recommendations.collectAsState()
     val bookmarks by viewModel.bookmarks.collectAsState()
+    val loggedIn by viewModel.isLoggedIn.collectAsState()
+    val bookmarksError by viewModel.bookmarksError.collectAsState()
 
     var tab by rememberSaveable(entryId, focusEpisode) { mutableIntStateOf(if (focusEpisode != null) 1 else 0) }
     var languageChooser by remember { mutableStateOf<TvEpisode?>(null) }
+    var dialogMessage by remember { mutableStateOf<String?>(null) }
+    var watchlistPending by remember { mutableStateOf(false) }
     var requestedEpisodeFocus by rememberSaveable(entryId, focusEpisode) {
         mutableStateOf(focusEpisode)
     }
@@ -113,7 +142,7 @@ fun DetailScreen(
     var pendingFocusKey by remember(entryId) { mutableStateOf<String?>(null) }
     var initialFocusPlanned by remember(entryId) { mutableStateOf(false) }
 
-    val episodeListState = rememberLazyListState()
+    val episodeGridState = rememberLazyGridState()
     val infoListState = rememberLazyListState()
 
     LaunchedEffect(entryId) {
@@ -127,10 +156,12 @@ fun DetailScreen(
         TvAnime(entryId, it.title, it.episodeAmount, it.rating, coverUrl, it.state, it.genres)
     } ?: knownAnime ?: TvAnime(entryId, "Anime", 0, 0f, coverUrl)
 
-    val localProgress = viewModel.storage.getLocalWatchProgress()
-        .filter { it.entryId == entryId }
-        .maxByOrNull { it.updatedAt }
+    val localProgressEntries = viewModel.storage.getLocalWatchProgress().filter { it.entryId == entryId }
+    val localProgress = localProgressEntries.maxByOrNull { it.updatedAt }
     val localLanguage = localProgress?.let { runCatching { AnimeLanguage.valueOf(it.language) }.getOrNull() }
+    val localProgressByEpisode = localProgressEntries
+        .groupBy { it.episode }
+        .mapValues { (_, entries) -> entries.maxByOrNull { it.updatedAt }?.fraction }
     val bookmark = bookmarks.firstOrNull { it.entryId == entryId }
 
     val infoTabRows = remember(relations.data, recommendations.data) {
@@ -154,6 +185,19 @@ fun DetailScreen(
         safeInfo?.languages?.map { it.toAnimeLanguage() }?.distinct().orEmpty()
     }
 
+    LaunchedEffect(bookmark?.id, bookmark?.episode) {
+        watchlistPending = false
+    }
+
+    LaunchedEffect(bookmarksError, watchlistPending) {
+        val message = bookmarksError
+        if (message != null && watchlistPending) {
+            watchlistPending = false
+            dialogMessage = message
+            viewModel.clearBookmarksError()
+        }
+    }
+
     fun defaultFocusKey(): String? = when {
         focusEpisode != null -> "$EPISODE_PREFIX$focusEpisode"
         else -> PRIMARY_ACTION_KEY
@@ -173,7 +217,7 @@ fun DetailScreen(
                 tab = 0
                 saved
             }
-            saved != null && saved in setOf(PRIMARY_ACTION_KEY, TAB_INFO_KEY, TAB_EPISODES_KEY) -> saved
+            saved != null && saved in setOf(PRIMARY_ACTION_KEY, WATCHLIST_ACTION_KEY, TAB_INFO_KEY, TAB_EPISODES_KEY) -> saved
             focusEpisode != null -> "$EPISODE_PREFIX$focusEpisode"
             else -> defaultFocusKey()
         }
@@ -192,7 +236,7 @@ fun DetailScreen(
                 val index = episodeItems.indexOfFirst { it.number == number }.takeIf { it >= 0 }
                     ?: episodeItems.indexOfFirst { it.number == requestedEpisodeFocus }.takeIf { it >= 0 }
                     ?: 0
-                episodeListState.scrollToItem(index)
+                episodeGridState.scrollToItem(index)
             }
             target.startsWith(RELATION_PREFIX) && tab == 0 -> {
                 val index = infoTabRows.indexOf("relations")
@@ -212,7 +256,7 @@ fun DetailScreen(
                 ?: episodeItems.indexOfFirst { it.number == 1 }.takeIf { it >= 0 }
                 ?: 0
             val targetNumber = episodeItems[index].number
-            episodeListState.scrollToItem(index)
+            episodeGridState.scrollToItem(index)
             pendingFocusKey = "$EPISODE_PREFIX$targetNumber"
             requestedEpisodeFocus = null
         }
@@ -233,6 +277,22 @@ fun DetailScreen(
         }
     }
 
+    fun handleWatchlistToggle() {
+        if (!loggedIn) {
+            dialogMessage = "Melde dich im Konto-Bereich an, um die Merkliste zu nutzen."
+            return
+        }
+        viewModel.clearBookmarksError()
+        watchlistPending = true
+        if (bookmark != null) {
+            viewModel.deleteBookmark(bookmark)
+        } else {
+            val targetEpisode = localProgress?.episode ?: 1
+            val targetLanguage = localLanguage ?: fallbackLanguages.firstOrNull() ?: AnimeLanguage.ENGLISH_SUB
+            viewModel.addBookmark(entryId, targetEpisode, targetLanguage)
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         DetailHero(
             anime = anime,
@@ -244,7 +304,8 @@ fun DetailScreen(
             pendingFocusKey = pendingFocusKey,
             onFocusRequestHandled = { pendingFocusKey = null },
             onFocused = { focusedKey = PRIMARY_ACTION_KEY },
-            onPrimaryClick = { handlePrimaryAction() }
+            onPrimaryClick = { handlePrimaryAction() },
+            onWatchlistClick = { handleWatchlistToggle() }
         )
 
         val infoRequester = focusRequesters.getOrPut(TAB_INFO_KEY) { FocusRequester() }
@@ -267,7 +328,7 @@ fun DetailScreen(
             selectedTabIndex = tab,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 32.dp),
+                .padding(horizontal = TvDimens.ScreenHorizontal, vertical = 2.dp),
             containerColor = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onSurface
         ) {
@@ -279,7 +340,12 @@ fun DetailScreen(
                     .focusRequester(infoRequester)
                     .onFocusChanged { if (it.isFocused) focusedKey = TAB_INFO_KEY }
             ) {
-                Text("Info", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(12.dp))
+                Text(
+                    text = "Info",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (tab == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                )
             }
             Tab(
                 selected = tab == 1,
@@ -292,7 +358,8 @@ fun DetailScreen(
                 Text(
                     text = if (anime.episodeAmount > 0) "Episoden (${anime.episodeAmount})" else "Episoden",
                     style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.padding(12.dp)
+                    color = if (tab == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
                 )
             }
         }
@@ -300,7 +367,7 @@ fun DetailScreen(
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (tab == 0) {
                 when {
-                    infoLoading && safeInfo == null -> TvLoadingState(message = "Details werden geladen …")
+                    infoLoading && safeInfo == null -> DetailInfoSkeleton()
                     infoError != null && safeInfo == null -> TvErrorState(
                         message = infoError.orEmpty(),
                         onRetry = { viewModel.loadDetail(entryId, force = true) }
@@ -319,17 +386,23 @@ fun DetailScreen(
                 }
             } else {
                 when {
-                    episodesLoading && episodes.isEmpty() -> TvLoadingState(message = "Episoden werden geladen …")
+                    episodesLoading && episodes.isEmpty() -> Box(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = TvDimens.ScreenHorizontal, vertical = 14.dp)
+                    ) {
+                        TvEpisodeGridSkeleton(columns = EPISODE_COLUMNS, rows = 4, modifier = Modifier.fillMaxWidth())
+                    }
                     episodesError != null && episodes.isEmpty() -> TvErrorState(
                         message = episodesError.orEmpty(),
                         onRetry = { viewModel.loadDetail(entryId, force = true) }
                     )
                     episodeItems.isEmpty() -> TvEmptyState("Für diesen Anime sind keine Episoden verfügbar.")
-                    else -> LazyColumn(
-                        state = episodeListState,
+                    else -> LazyVerticalGrid(
+                        columns = GridCells.Fixed(EPISODE_COLUMNS),
+                        state = episodeGridState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 32.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        contentPadding = PaddingValues(start = 36.dp, end = 36.dp, top = 14.dp, bottom = 32.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         itemsIndexed(episodeItems, key = { _, episode -> episode.number }) { _, episode ->
                             val key = "$EPISODE_PREFIX${episode.number}"
@@ -343,8 +416,10 @@ fun DetailScreen(
                                 }
                             }
 
-                            EpisodeCard(
+                            EpisodeTile(
                                 episode = episode,
+                                partialFraction = localProgressByEpisode[episode.number],
+                                bookmarkEpisode = bookmark?.episode,
                                 modifier = Modifier
                                     .focusRequester(requester)
                                     .onFocusChanged { if (it.isFocused) focusedKey = key },
@@ -377,6 +452,14 @@ fun DetailScreen(
             onDismiss = { languageChooser = null }
         )
     }
+
+    dialogMessage?.let { message ->
+        TvMessageDialog(
+            title = "Merkliste",
+            message = message,
+            onDismiss = { dialogMessage = null }
+        )
+    }
 }
 
 @Composable
@@ -390,14 +473,15 @@ private fun DetailHero(
     pendingFocusKey: String?,
     onFocusRequestHandled: () -> Unit,
     onFocused: () -> Unit,
-    onPrimaryClick: () -> Unit
+    onPrimaryClick: () -> Unit,
+    onWatchlistClick: () -> Unit
 ) {
     val metadata = listOfNotNull(
         ratingLabel(anime.rating),
         info?.state?.label(),
         info?.year?.toString(),
         info?.episodeAmount?.takeIf { it > 0 }?.let { "$it Folgen" }
-    ).joinToString(" · ")
+    ).joinToString("  ·  ")
     val genres = (info?.genres ?: anime.genres).take(6).joinToString(" · ")
     val synonyms = info?.synonyms.orEmpty().take(2).joinToString(" / ")
 
@@ -412,25 +496,38 @@ private fun DetailHero(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 280.dp)
+            .heightIn(min = DETAIL_HERO_HEIGHT.dp)
             .background(MaterialTheme.colorScheme.surface)
     ) {
         AsyncImage(
             model = anime.coverUrl,
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.matchParentSize().blur(36.dp)
+            modifier = Modifier.matchParentSize().blur(46.dp)
         )
-        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.5f)))
+        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.44f)))
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(
+                    Brush.horizontalGradient(
+                        colorStops = arrayOf(
+                            0f to MaterialTheme.colorScheme.background.copy(alpha = 0.96f),
+                            0.5f to MaterialTheme.colorScheme.background.copy(alpha = 0.74f),
+                            1f to MaterialTheme.colorScheme.background.copy(alpha = 0.24f)
+                        )
+                    )
+                )
+        )
         Box(
             modifier = Modifier
                 .matchParentSize()
                 .background(
                     Brush.verticalGradient(
-                        listOf(
-                            Color.Transparent,
-                            MaterialTheme.colorScheme.background.copy(alpha = 0.78f),
-                            MaterialTheme.colorScheme.background
+                        colorStops = arrayOf(
+                            0f to Color.Transparent,
+                            0.55f to MaterialTheme.colorScheme.background.copy(alpha = 0.35f),
+                            1f to MaterialTheme.colorScheme.background
                         )
                     )
                 )
@@ -440,24 +537,13 @@ private fun DetailHero(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .padding(horizontal = 32.dp, vertical = 16.dp),
+                .padding(horizontal = TvDimens.ScreenHorizontal, vertical = 20.dp),
             verticalAlignment = Alignment.Bottom
         ) {
-            AsyncImage(
-                model = anime.coverUrl,
-                contentDescription = anime.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .width(104.dp)
-                    .aspectRatio(2f / 3f)
-                    .border(1.dp, Color.White.copy(alpha = 0.16f), TvCardShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant, TvCardShape)
-            )
-            Spacer(Modifier.width(22.dp))
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f).padding(end = 32.dp)) {
                 Text(
                     text = info?.title ?: anime.title,
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = MaterialTheme.typography.headlineLarge,
                     fontWeight = FontWeight.Bold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -476,12 +562,12 @@ private fun DetailHero(
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = metadata,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
                 if (genres.isNotBlank()) {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(5.dp))
                     Text(
                         text = genres,
                         style = MaterialTheme.typography.bodyMedium,
@@ -499,19 +585,29 @@ private fun DetailHero(
                     )
                 }
                 Spacer(Modifier.height(16.dp))
-                val primaryText = if (localProgress != null || bookmark != null) {
-                    "Weiter schauen"
-                } else {
-                    "Folge auswählen"
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val primaryText = if (localProgress != null || bookmark != null) {
+                        "Weiter schauen"
+                    } else {
+                        "Folge auswählen"
+                    }
+                    TvPrimaryButton(
+                        text = primaryText,
+                        onClick = onPrimaryClick,
+                        icon = Icons.Default.PlayArrow,
+                        modifier = Modifier
+                            .focusRequester(primaryFocusRequester)
+                            .onFocusChanged { if (it.isFocused) onFocused() }
+                    )
+                    TvOutlinedButton(
+                        text = if (bookmark != null) "In der Merkliste" else "Zur Merkliste",
+                        onClick = onWatchlistClick,
+                        icon = if (bookmark != null) Icons.Default.Bookmark else Icons.Default.BookmarkAdd
+                    )
                 }
-                TvPrimaryButton(
-                    text = primaryText,
-                    onClick = onPrimaryClick,
-                    icon = Icons.Default.PlayArrow,
-                    modifier = Modifier
-                        .focusRequester(primaryFocusRequester)
-                        .onFocusChanged { if (it.isFocused) onFocused() }
-                )
                 val hint = when {
                     localProgress != null -> buildString {
                         append("Folge ${localProgress.first}")
@@ -529,7 +625,42 @@ private fun DetailHero(
                     )
                 }
             }
+
+            AsyncImage(
+                model = anime.coverUrl,
+                contentDescription = anime.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .width(DETAIL_HERO_POSTER_WIDTH.dp)
+                    .aspectRatio(2f / 3f)
+                    .shadow(16.dp, TvCardShape)
+                    .clip(TvCardShape)
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), TvCardShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+            )
         }
+    }
+}
+
+@Composable
+private fun DetailInfoSkeleton() {
+    val brush = rememberShimmerBrush()
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = TvDimens.ScreenHorizontal, vertical = 16.dp)
+    ) {
+        TvSkeletonBox(Modifier.width(170.dp).height(22.dp), RoundedCornerShape(6.dp), brush)
+        Spacer(Modifier.height(14.dp))
+        TvSkeletonBox(Modifier.fillMaxWidth().height(15.dp), RoundedCornerShape(5.dp), brush)
+        Spacer(Modifier.height(9.dp))
+        TvSkeletonBox(Modifier.fillMaxWidth().height(15.dp), RoundedCornerShape(5.dp), brush)
+        Spacer(Modifier.height(9.dp))
+        TvSkeletonBox(Modifier.fillMaxWidth(0.72f).height(15.dp), RoundedCornerShape(5.dp), brush)
+        Spacer(Modifier.height(26.dp))
+        TvSkeletonBox(Modifier.width(170.dp).height(22.dp), RoundedCornerShape(6.dp), brush)
+        Spacer(Modifier.height(14.dp))
+        TvSkeletonBox(Modifier.fillMaxWidth().height(132.dp), RoundedCornerShape(12.dp), brush)
     }
 }
 
@@ -548,7 +679,7 @@ private fun DetailInfoTab(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 32.dp, vertical = 14.dp)
+        contentPadding = PaddingValues(horizontal = TvDimens.ScreenHorizontal, vertical = 16.dp)
     ) {
         item(key = "synopsis") {
             Column {
@@ -564,16 +695,23 @@ private fun DetailInfoTab(
         item(key = "metadata") {
             Column(modifier = Modifier.padding(top = 22.dp)) {
                 TvSectionHeader("Informationen")
-                Spacer(Modifier.height(10.dp))
-                MetadataLine("Status", info.state?.label() ?: "Unbekannt")
-                MetadataLine("Jahr", info.year?.toString() ?: "Unbekannt")
-                MetadataLine("Folgen", info.episodeAmount.takeIf { it > 0 }?.toString() ?: "Unbekannt")
-                MetadataLine("Bewertung", ratingLabel(info.rating) ?: "Keine Bewertung")
-                if (info.languages.isNotEmpty()) {
-                    MetadataLine("Sprachen", info.languages.joinToString(" · ") { it.label() })
-                }
-                if (info.genres.isNotEmpty()) {
-                    MetadataLine("Genres", info.genres.joinToString(" · "))
+                Spacer(Modifier.height(12.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 18.dp, vertical = 12.dp)
+                ) {
+                    MetadataLine("Status", info.state?.label() ?: "Unbekannt")
+                    MetadataLine("Jahr", info.year?.toString() ?: "Unbekannt")
+                    MetadataLine("Folgen", info.episodeAmount.takeIf { it > 0 }?.toString() ?: "Unbekannt")
+                    MetadataLine("Bewertung", ratingLabel(info.rating) ?: "Keine Bewertung")
+                    if (info.languages.isNotEmpty()) {
+                        MetadataLine("Sprachen", info.languages.joinToString(" · ") { it.label() })
+                    }
+                    if (info.genres.isNotEmpty()) {
+                        MetadataLine("Genres", info.genres.joinToString(" · "))
+                    }
                 }
             }
         }
@@ -623,12 +761,12 @@ private fun DetailInfoTab(
 
 @Composable
 private fun MetadataLine(label: String, value: String) {
-    Row(modifier = Modifier.padding(vertical = 3.dp)) {
+    Row(modifier = Modifier.padding(vertical = 4.dp)) {
         Text(
-            text = "$label:",
-            style = MaterialTheme.typography.bodyLarge,
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(130.dp)
+            modifier = Modifier.width(136.dp)
         )
         Text(
             text = value,
@@ -640,14 +778,15 @@ private fun MetadataLine(label: String, value: String) {
 
 @Composable
 private fun RelatedLoadingRow(title: String, modifier: Modifier = Modifier) {
+    val brush = rememberShimmerBrush()
     Column(modifier = modifier) {
         TvSectionHeader(title)
-        Spacer(Modifier.height(10.dp))
-        Text(
-            text = "Wird geladen …",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            repeat(5) {
+                TvSkeletonPosterCard(width = TvDimens.RelatedPosterWidth, brush = brush)
+            }
+        }
     }
 }
 
@@ -667,11 +806,11 @@ private fun RelatedRow(
 
     Column(modifier = modifier) {
         TvSectionHeader(title)
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
         LazyRow(
             state = rowState,
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             items(items, key = { it.id }) { related ->
                 val key = "$keyPrefix${related.id}"
@@ -698,7 +837,7 @@ private fun RelatedRow(
                     modifier = Modifier
                         .focusRequester(requester)
                         .onFocusChanged { if (it.isFocused) onFocused(key) },
-                    width = 132.dp
+                    width = TvDimens.RelatedPosterWidth
                 )
             }
         }
@@ -706,55 +845,118 @@ private fun RelatedRow(
 }
 
 @Composable
-private fun EpisodeCard(
+private fun EpisodeTile(
     episode: TvEpisode,
+    partialFraction: Float?,
+    bookmarkEpisode: Int?,
     modifier: Modifier,
     onClick: () -> Unit
 ) {
+    val isCurrent = partialFraction != null || (bookmarkEpisode != null && episode.number == bookmarkEpisode)
+    val isWatched = !isCurrent && bookmarkEpisode != null && episode.number < bookmarkEpisode
+
+    val containerColor = when {
+        isCurrent -> MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+        isWatched -> MaterialTheme.colorScheme.surface
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val contentColor = if (isWatched) {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val restingBorder = if (isCurrent) {
+        Border(BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)), shape = TvCardShape)
+    } else {
+        Border.None
+    }
+
     Card(
         onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().height(88.dp),
         shape = CardDefaults.shape(shape = TvCardShape),
         colors = CardDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-            focusedContentColor = MaterialTheme.colorScheme.onSurface
+            containerColor = containerColor,
+            contentColor = contentColor,
+            focusedContainerColor = ProxerSurfaceElevated,
+            focusedContentColor = MaterialTheme.colorScheme.onSurface,
+            pressedContainerColor = ProxerSurfaceElevated,
+            pressedContentColor = MaterialTheme.colorScheme.onSurface
         ),
-        scale = CardDefaults.scale(scale = 1f, focusedScale = 1.02f),
+        scale = CardDefaults.scale(scale = 1f, focusedScale = 1.04f),
         border = CardDefaults.border(
-            border = Border.None,
-            focusedBorder = Border(BorderStroke(3.dp, MaterialTheme.colorScheme.primary), shape = TvCardShape)
+            border = restingBorder,
+            focusedBorder = Border(BorderStroke(2.dp, MaterialTheme.colorScheme.primary), shape = TvCardShape)
         ),
         glow = CardDefaults.glow(
-            focusedGlow = Glow(MaterialTheme.colorScheme.primary.copy(alpha = 0.3f), 8.dp)
+            focusedGlow = Glow(MaterialTheme.colorScheme.primary.copy(alpha = 0.32f), 10.dp)
         )
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Folge ${episode.number}",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f)
-            )
-            if (episode.languages.isNotEmpty()) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 11.dp, vertical = 10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "Folge ${episode.number}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (isCurrent) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = "Aktuell",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    } else if (isWatched) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Angesehen",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
                 Text(
-                    text = episode.languages.joinToString(" · ") { it.label() },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = when {
+                        isCurrent -> "Aktuell"
+                        isWatched -> "Angesehen"
+                        episode.languages.isNotEmpty() -> episode.languages.joinToString(" · ") { it.label() }
+                        else -> "Ansehen"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isCurrent) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(Modifier.width(16.dp))
-            Text(
-                text = "Ansehen",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary
-            )
+            if (partialFraction != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .background(Color.White.copy(alpha = 0.12f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(partialFraction.coerceIn(0f, 1f))
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
+                }
+            }
         }
     }
 }

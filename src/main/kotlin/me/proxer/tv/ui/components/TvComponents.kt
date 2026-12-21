@@ -2,6 +2,12 @@
 
 package me.proxer.tv.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,12 +28,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -37,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -82,7 +92,11 @@ import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
-import me.proxer.tv.ui.theme.ProxerOrangeBright
+import me.proxer.tv.ui.theme.ProxerRed
+import me.proxer.tv.ui.theme.ProxerRedLight
+import me.proxer.tv.ui.theme.ProxerSurfaceElevated
+import me.proxer.tv.ui.theme.ProxerTextPrimary
+import me.proxer.tv.ui.theme.TvDimens
 
 val TvCardShape = RoundedCornerShape(12.dp)
 private val TvButtonShape = RoundedCornerShape(10.dp)
@@ -99,7 +113,8 @@ fun TvLoadingState(
     ) {
         CircularProgressIndicator(
             color = MaterialTheme.colorScheme.primary,
-            trackColor = MaterialTheme.colorScheme.surfaceVariant
+            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+            strokeWidth = 3.dp
         )
         if (message != null) {
             Spacer(Modifier.height(18.dp))
@@ -118,24 +133,48 @@ fun TvErrorState(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val retryRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        delay(120)
+        runCatching { retryRequester.requestFocus() }
+    }
+
     Column(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().padding(horizontal = 48.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
+        Surface(
+            shape = CircleShape,
+            colors = SurfaceDefaults.colors(
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.error
+            )
+        ) {
+            Box(modifier = Modifier.size(60.dp), contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.Warning, contentDescription = null, modifier = Modifier.size(28.dp))
+            }
+        }
+        Spacer(Modifier.height(18.dp))
         Text(
             text = "Etwas ist schiefgelaufen",
-            style = MaterialTheme.typography.titleLarge,
+            style = MaterialTheme.typography.headlineSmall,
             color = MaterialTheme.colorScheme.onSurface
         )
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
         Text(
             text = message,
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(Modifier.height(22.dp))
-        TvOutlinedButton(text = "Erneut versuchen", onClick = onRetry)
+        Spacer(Modifier.height(24.dp))
+        TvPrimaryButton(
+            text = "Erneut versuchen",
+            onClick = onRetry,
+            icon = Icons.Default.Refresh,
+            modifier = Modifier.focusRequester(retryRequester)
+        )
     }
 }
 
@@ -144,7 +183,23 @@ fun TvEmptyState(
     message: String,
     modifier: Modifier = Modifier
 ) {
-    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Column(
+        modifier = modifier.fillMaxSize().padding(horizontal = 48.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Surface(
+            shape = CircleShape,
+            colors = SurfaceDefaults.colors(
+                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        ) {
+            Box(modifier = Modifier.size(60.dp), contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(28.dp))
+            }
+        }
+        Spacer(Modifier.height(18.dp))
         Text(
             text = message,
             style = MaterialTheme.typography.titleMedium,
@@ -167,12 +222,12 @@ fun TvPrimaryButton(
         enabled = enabled,
         shape = ButtonDefaults.shape(shape = TvButtonShape),
         colors = ButtonDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            focusedContainerColor = ProxerOrangeBright,
-            focusedContentColor = MaterialTheme.colorScheme.onPrimary,
-            pressedContainerColor = ProxerOrangeBright,
-            pressedContentColor = MaterialTheme.colorScheme.onPrimary,
+            containerColor = ProxerRedLight,
+            contentColor = Color.White,
+            focusedContainerColor = ProxerRed,
+            focusedContentColor = Color.White,
+            pressedContainerColor = ProxerRed,
+            pressedContentColor = Color.White,
             disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
             disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
         ),
@@ -205,11 +260,11 @@ fun TvOutlinedButton(
         enabled = enabled,
         shape = OutlinedButtonDefaults.shape(shape = TvButtonShape),
         colors = OutlinedButtonDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            containerColor = ProxerSurfaceElevated,
             contentColor = MaterialTheme.colorScheme.onSurface,
-            focusedContainerColor = MaterialTheme.colorScheme.onSurface,
+            focusedContainerColor = ProxerTextPrimary,
             focusedContentColor = MaterialTheme.colorScheme.inverseOnSurface,
-            pressedContainerColor = MaterialTheme.colorScheme.onSurface,
+            pressedContainerColor = ProxerTextPrimary,
             pressedContentColor = MaterialTheme.colorScheme.inverseOnSurface,
             disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
             disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
@@ -243,11 +298,11 @@ fun TvIconButton(
         enabled = enabled,
         shape = IconButtonDefaults.shape(shape = TvButtonShape),
         colors = IconButtonDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            containerColor = ProxerSurfaceElevated,
             contentColor = MaterialTheme.colorScheme.onSurface,
-            focusedContainerColor = MaterialTheme.colorScheme.onSurface,
+            focusedContainerColor = ProxerTextPrimary,
             focusedContentColor = MaterialTheme.colorScheme.inverseOnSurface,
-            pressedContainerColor = MaterialTheme.colorScheme.onSurface,
+            pressedContainerColor = ProxerTextPrimary,
             pressedContentColor = MaterialTheme.colorScheme.inverseOnSurface,
             disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
             disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
@@ -273,11 +328,11 @@ fun TvRefreshButton(
         modifier = modifier,
         shape = IconButtonDefaults.shape(shape = TvButtonShape),
         colors = IconButtonDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            containerColor = ProxerSurfaceElevated,
             contentColor = MaterialTheme.colorScheme.onSurface,
-            focusedContainerColor = MaterialTheme.colorScheme.onSurface,
+            focusedContainerColor = ProxerTextPrimary,
             focusedContentColor = MaterialTheme.colorScheme.inverseOnSurface,
-            pressedContainerColor = MaterialTheme.colorScheme.onSurface,
+            pressedContainerColor = ProxerTextPrimary,
             pressedContentColor = MaterialTheme.colorScheme.inverseOnSurface,
             disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
             disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
@@ -321,20 +376,51 @@ fun TvFilterChip(
         colors = FilterChipDefaults.colors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant,
             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            focusedContainerColor = MaterialTheme.colorScheme.onSurface,
+            focusedContainerColor = ProxerTextPrimary,
             focusedContentColor = MaterialTheme.colorScheme.inverseOnSurface,
-            pressedContainerColor = MaterialTheme.colorScheme.onSurface,
+            pressedContainerColor = ProxerTextPrimary,
             pressedContentColor = MaterialTheme.colorScheme.inverseOnSurface,
-            selectedContainerColor = MaterialTheme.colorScheme.primary,
-            selectedContentColor = MaterialTheme.colorScheme.onPrimary,
-            focusedSelectedContainerColor = ProxerOrangeBright,
-            focusedSelectedContentColor = MaterialTheme.colorScheme.onPrimary,
-            pressedSelectedContainerColor = ProxerOrangeBright,
-            pressedSelectedContentColor = MaterialTheme.colorScheme.onPrimary
+            selectedContainerColor = ProxerRedLight,
+            selectedContentColor = Color.White,
+            focusedSelectedContainerColor = ProxerRed,
+            focusedSelectedContentColor = Color.White,
+            pressedSelectedContainerColor = ProxerRed,
+            pressedSelectedContentColor = Color.White
         ),
         scale = FilterChipDefaults.scale(scale = 1f, focusedScale = 1.06f)
     ) {
         Text(label, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
+fun TvBadge(
+    text: String,
+    modifier: Modifier = Modifier,
+    highlighted: Boolean = false
+) {
+    val containerColor = if (highlighted) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        ProxerSurfaceElevated
+    }
+    val contentColor = if (highlighted) {
+        MaterialTheme.colorScheme.onPrimary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(6.dp),
+        colors = SurfaceDefaults.colors(containerColor = containerColor, contentColor = contentColor)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
     }
 }
 
@@ -347,27 +433,30 @@ fun TvPosterCard(
     modifier: Modifier = Modifier,
     progress: Float? = null,
     badge: String? = null,
-    width: Dp = 140.dp
+    width: Dp = 136.dp,
+    fillWidth: Boolean = false
 ) {
     val interactionSource = remember { MutableInteractionSource() }
 
     Card(
         onClick = onClick,
-        modifier = modifier.width(width),
+        modifier = if (fillWidth) modifier.fillMaxWidth() else modifier.width(width),
         shape = CardDefaults.shape(shape = TvCardShape),
         colors = CardDefaults.colors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant,
             contentColor = MaterialTheme.colorScheme.onSurface,
             focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-            focusedContentColor = MaterialTheme.colorScheme.onSurface
+            focusedContentColor = MaterialTheme.colorScheme.onSurface,
+            pressedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+            pressedContentColor = MaterialTheme.colorScheme.onSurface
         ),
-        scale = CardDefaults.scale(scale = 1f, focusedScale = 1.06f),
+        scale = CardDefaults.scale(scale = 1f, focusedScale = 1.05f),
         border = CardDefaults.border(
             border = Border.None,
-            focusedBorder = Border(BorderStroke(3.dp, MaterialTheme.colorScheme.primary), shape = TvCardShape)
+            focusedBorder = Border(BorderStroke(2.dp, MaterialTheme.colorScheme.primary), shape = TvCardShape)
         ),
         glow = CardDefaults.glow(
-            focusedGlow = Glow(MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), 10.dp)
+            focusedGlow = Glow(MaterialTheme.colorScheme.primary.copy(alpha = 0.38f), 14.dp)
         ),
         interactionSource = interactionSource
     ) {
@@ -385,23 +474,13 @@ fun TvPosterCard(
                     modifier = Modifier.fillMaxSize()
                 )
                 if (badge != null) {
-                    Surface(
+                    TvBadge(
+                        text = badge,
+                        highlighted = true,
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .padding(8.dp),
-                        shape = RoundedCornerShape(6.dp),
-                        colors = SurfaceDefaults.colors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        )
-                    ) {
-                        Text(
-                            text = badge,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
+                            .padding(8.dp)
+                    )
                 }
                 if (progress != null) {
                     Box(
@@ -409,7 +488,7 @@ fun TvPosterCard(
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                             .height(5.dp)
-                            .background(Color.Black.copy(alpha = 0.6f))
+                            .background(Color.Black.copy(alpha = 0.62f))
                     ) {
                         Box(
                             modifier = Modifier
@@ -420,11 +499,10 @@ fun TvPosterCard(
                     }
                 }
             }
-            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.titleSmall,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -454,27 +532,41 @@ fun TvTextField(
     onSubmit: (() -> Unit)? = null,
     onFocusedChange: ((Boolean) -> Unit)? = null,
     keyboardType: KeyboardType = KeyboardType.Text,
-    imeAction: ImeAction = ImeAction.Search
+    imeAction: ImeAction = ImeAction.Search,
+    leadingIcon: ImageVector? = null
 ) {
     var focused by remember { mutableStateOf(false) }
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
 
-    Box(
+    Row(
         modifier = modifier
-            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(10.dp))
+            .background(
+                if (focused) ProxerSurfaceElevated else MaterialTheme.colorScheme.surfaceVariant,
+                RoundedCornerShape(10.dp)
+            )
             .border(
                 width = if (focused) 2.dp else 1.dp,
                 color = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.borderVariant,
                 shape = RoundedCornerShape(10.dp)
             )
-            .padding(horizontal = 18.dp, vertical = 14.dp)
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
+        if (leadingIcon != null) {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                tint = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(Modifier.width(12.dp))
+        }
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
             modifier = Modifier
-                .fillMaxWidth()
+                .weight(1f)
                 .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
                 .onFocusChanged {
                     if (focused != it.isFocused) {
@@ -554,7 +646,7 @@ fun TvConfirmDialog(
 
     TvDialogFrame(onDismiss = onDismiss) {
         Text(title, style = MaterialTheme.typography.headlineSmall)
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(12.dp))
         Text(message, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(26.dp))
         Row(
@@ -599,7 +691,7 @@ fun TvMessageDialog(
 
     TvDialogFrame(onDismiss = onDismiss) {
         Text(title, style = MaterialTheme.typography.headlineSmall)
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(12.dp))
         Text(message, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(26.dp))
         Row(
@@ -631,7 +723,7 @@ fun TvChoiceDialog(
 
     TvDialogFrame(onDismiss = onDismiss) {
         Text(title, style = MaterialTheme.typography.headlineSmall)
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(18.dp))
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             options.forEachIndexed { index, option ->
                 TvOutlinedButton(
@@ -666,23 +758,35 @@ internal fun TvDialogFrame(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        var visible by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { visible = true }
+
         Box(
-            modifier = Modifier.fillMaxSize().padding(48.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.72f))
+                .padding(48.dp),
             contentAlignment = Alignment.Center
         ) {
-            Surface(
-                modifier = Modifier.widthIn(min = 420.dp, max = 640.dp),
-                shape = MaterialTheme.shapes.large,
-                colors = SurfaceDefaults.colors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    contentColor = MaterialTheme.colorScheme.onSurface
-                ),
-                border = Border(
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.borderVariant),
-                    shape = MaterialTheme.shapes.large
-                )
+            AnimatedVisibility(
+                visible = visible,
+                enter = fadeIn(tween(160)) + scaleIn(initialScale = 0.94f, animationSpec = tween(180)),
+                exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.96f, animationSpec = tween(120))
             ) {
-                Column(modifier = Modifier.padding(horizontal = 28.dp, vertical = 26.dp), content = content)
+                Surface(
+                    modifier = Modifier.widthIn(min = 440.dp, max = 640.dp),
+                    shape = MaterialTheme.shapes.large,
+                    colors = SurfaceDefaults.colors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    ),
+                    border = Border(
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.borderVariant),
+                        shape = MaterialTheme.shapes.large
+                    )
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 28.dp, vertical = 26.dp), content = content)
+                }
             }
         }
     }
@@ -690,10 +794,22 @@ internal fun TvDialogFrame(
 
 @Composable
 fun TvSectionHeader(title: String, modifier: Modifier = Modifier) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.headlineSmall,
-        fontWeight = FontWeight.SemiBold,
-        modifier = modifier
-    )
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .width(4.dp)
+                .height(20.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(MaterialTheme.colorScheme.primary)
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
 }

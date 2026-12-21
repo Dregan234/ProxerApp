@@ -131,6 +131,9 @@ class TvViewModel(
     private val _twoFactorEnabled = MutableStateFlow(false)
     val twoFactorEnabled: StateFlow<Boolean> = _twoFactorEnabled.asStateFlow()
 
+    private val _recentSearches = MutableStateFlow(storage.getRecentSearches())
+    val recentSearches: StateFlow<List<String>> = _recentSearches.asStateFlow()
+
     private var loginUsername = ""
     private var skipRequestId = 0
     private var skipTimesRetryCount = 0
@@ -151,6 +154,8 @@ class TvViewModel(
         searchPage = 0
         activeSearchQuery = query.trim()
         canLoadMore = true
+        storage.addRecentSearch(activeSearchQuery)
+        _recentSearches.value = storage.getRecentSearches()
 
         _isLoading.value = true
         _error.value = null
@@ -168,6 +173,11 @@ class TvViewModel(
                     { _error.value = it.message ?: "Die Suche ist fehlgeschlagen." }
                 )
         )
+    }
+
+    fun clearRecentSearches() {
+        storage.clearRecentSearches()
+        _recentSearches.value = emptyList()
     }
 
     fun loadNextSearchPage() {
@@ -636,6 +646,25 @@ class TvViewModel(
                     { pendingBookmarkAdvances.remove(entryId) }
                 )
         )
+    }
+
+    fun addBookmark(entryId: String, episode: Int, language: AnimeLanguage) {
+        if (!storage.isLoggedIn) return
+
+        _bookmarksError.value = null
+        disposables.add(
+            repository.setBookmark(entryId, episode, language.toMediaLanguage())
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(
+                    { loadBookmarks() },
+                    { _bookmarksError.value = it.message ?: "Der Eintrag konnte nicht gespeichert werden." }
+                )
+        )
+    }
+
+    fun clearBookmarksError() {
+        _bookmarksError.value = null
     }
 
     fun deleteBookmark(bookmark: TvBookmark) {

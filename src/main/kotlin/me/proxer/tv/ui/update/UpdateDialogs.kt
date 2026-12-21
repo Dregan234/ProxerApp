@@ -20,6 +20,7 @@ import androidx.tv.material3.Text
 import me.proxer.tv.ui.components.TvConfirmDialog
 import me.proxer.tv.ui.components.TvDialogFrame
 import me.proxer.tv.ui.components.TvMessageDialog
+import me.proxer.tv.ui.theme.ProxerSurfaceElevated
 import me.proxer.tv.update.DownloadProgress
 import me.proxer.tv.update.UpdateInfo
 import me.proxer.tv.update.UpdateUiState
@@ -108,14 +109,14 @@ private fun UpdateDownloadingDialog(state: UpdateUiState.Downloading) {
                 modifier = Modifier
                     .padding(top = 22.dp)
                     .fillMaxWidth()
-                    .height(8.dp)
-                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(4.dp))
+                    .height(6.dp)
+                    .background(ProxerSurfaceElevated, RoundedCornerShape(3.dp))
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxHeight()
                         .fillMaxWidth(fraction)
-                        .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp))
+                        .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(3.dp))
                 )
             }
         } else {
@@ -126,7 +127,8 @@ private fun UpdateDownloadingDialog(state: UpdateUiState.Downloading) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(36.dp),
                     color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                    trackColor = ProxerSurfaceElevated,
+                    strokeWidth = 3.dp
                 )
             }
         }

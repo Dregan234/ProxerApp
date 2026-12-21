@@ -3,6 +3,11 @@
 package me.proxer.tv
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Bookmarks
@@ -28,15 +34,26 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModel
@@ -54,6 +71,7 @@ import androidx.tv.material3.Glow
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import me.proxer.app.R
 import me.proxer.app.util.data.StorageHelper
 import me.proxer.library.ProxerApi
 import me.proxer.library.enums.AnimeLanguage
@@ -67,6 +85,10 @@ import me.proxer.tv.ui.screens.DetailScreen
 import me.proxer.tv.ui.screens.HomeScreen
 import me.proxer.tv.ui.screens.SearchScreen
 import me.proxer.tv.ui.screens.WatchScreen
+import me.proxer.tv.ui.theme.ProxerNearBlack
+import me.proxer.tv.ui.theme.ProxerRed
+import me.proxer.tv.ui.theme.ProxerRedDeep
+import me.proxer.tv.ui.theme.ProxerSurface
 import me.proxer.tv.ui.theme.ProxerTvTheme
 import me.proxer.tv.ui.update.UpdateDialogHost
 import me.proxer.tv.update.TvUpdateViewModel
@@ -74,6 +96,8 @@ import me.proxer.tv.update.UpdateRepository
 import me.proxer.tv.update.UpdateUiState
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 const val HOME_ROUTE = "home"
 const val SEARCH_ROUTE = "search"
@@ -82,6 +106,9 @@ const val BOOKMARKS_ROUTE = "bookmarks"
 const val ACCOUNT_ROUTE = "account"
 const val INFO_ROUTE = "info/{id}/{focusEpisode}"
 const val WATCH_ROUTE = "watch/{id}/{episode}/{language}"
+
+private val RailCollapsedWidth = 76.dp
+private val RailExpandedWidth = 208.dp
 
 private fun infoRoute(id: String, focusEpisode: Int = 0) = "info/${encode(id)}/$focusEpisode"
 
@@ -120,6 +147,7 @@ fun ProxerTvApp(
     val loggedIn by viewModel.isLoggedIn.collectAsState()
     val username by viewModel.username.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
+    var railFocusedRoute by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         updateViewModel.checkAutomatically()
@@ -149,13 +177,41 @@ fun ProxerTvApp(
                 if (isWatch) {
                     TvNavHost(navController, viewModel, updateViewModel, Modifier.fillMaxSize())
                 } else {
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        TvRail(navController, loggedIn, username)
+                    val railExpanded = railFocusedRoute != null
+
+                    Box(modifier = Modifier.fillMaxSize()) {
                         TvNavHost(
                             navController = navController,
                             viewModel = viewModel,
                             updateViewModel = updateViewModel,
-                            modifier = Modifier.weight(1f).fillMaxHeight()
+                            modifier = Modifier.fillMaxSize().padding(start = RailCollapsedWidth)
+                        )
+
+                        AnimatedVisibility(
+                            visible = railExpanded,
+                            enter = fadeIn(tween(180)),
+                            exit = fadeOut(tween(180))
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.45f))
+                            )
+                        }
+
+                        TvRail(
+                            navController = navController,
+                            loggedIn = loggedIn,
+                            username = username,
+                            expanded = railExpanded,
+                            onItemFocusChanged = { destinationRoute, focused ->
+                                if (focused) {
+                                    railFocusedRoute = destinationRoute
+                                } else if (railFocusedRoute == destinationRoute) {
+                                    railFocusedRoute = null
+                                }
+                            },
+                            modifier = Modifier.align(Alignment.CenterStart)
                         )
                     }
                 }
@@ -185,36 +241,91 @@ private val railDestinations = listOf(
 )
 
 @Composable
-private fun TvRail(navController: NavHostController, loggedIn: Boolean, username: String) {
+private fun TvRail(
+    navController: NavHostController,
+    loggedIn: Boolean,
+    username: String,
+    expanded: Boolean,
+    onItemFocusChanged: (String, Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
     val route = navController.currentBackStackEntryAsState().value?.destination?.route
+    val selectedRoute = railDestinations.firstOrNull { it.route == route }?.route ?: HOME_ROUTE
+    val requesters = remember { railDestinations.associate { it.route to FocusRequester() } }
+    val focusedRoutes = remember { mutableStateMapOf<String, Boolean>() }
+    val scope = rememberCoroutineScope()
+    var railHasFocus by remember { mutableStateOf(false) }
+    val railWidth by animateDpAsState(
+        targetValue = if (expanded) RailExpandedWidth else RailCollapsedWidth,
+        animationSpec = tween(180),
+        label = "railWidth"
+    )
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxHeight()
-            .width(184.dp)
-            .background(MaterialTheme.colorScheme.surface)
-            .padding(horizontal = 12.dp, vertical = 26.dp),
+            .width(railWidth)
+            .background(
+                Brush.horizontalGradient(
+                    listOf(ProxerSurface, ProxerNearBlack.copy(alpha = 0.97f))
+                )
+            )
+            .padding(horizontal = if (expanded) 12.dp else 10.dp, vertical = 22.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column(modifier = Modifier.padding(horizontal = 10.dp)) {
-            Text(
-                text = "Proxer",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Text(
-                text = "TV",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .padding(horizontal = if (expanded) 6.dp else 0.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (expanded) Arrangement.Start else Arrangement.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .background(ProxerRedDeep, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_proxer),
+                    contentDescription = "Proxer TV",
+                    tint = Color.White,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+            AnimatedVisibility(
+                visible = expanded,
+                enter = fadeIn(tween(140)),
+                exit = fadeOut(tween(90))
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = "Proxer",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "TV",
+                            style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.4.sp),
+                            color = ProxerRed,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
         }
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(10.dp))
 
         railDestinations.forEach { destination ->
             RailItem(
                 destination = destination,
                 selected = route == destination.route,
+                expanded = expanded,
+                focusRequester = requesters.getValue(destination.route),
                 onClick = {
                     if (destination.route != route) {
                         navController.navigate(destination.route) {
@@ -226,26 +337,68 @@ private fun TvRail(navController: NavHostController, loggedIn: Boolean, username
                             restoreState = true
                         }
                     }
+                },
+                onFocusChanged = { focused ->
+                    if (focused) {
+                        focusedRoutes[destination.route] = true
+                        val wasInRail = railHasFocus
+                        railHasFocus = true
+                        if (!wasInRail && destination.route != selectedRoute) {
+                            runCatching { requesters.getValue(selectedRoute).requestFocus() }
+                        } else {
+                            onItemFocusChanged(destination.route, true)
+                        }
+                    } else {
+                        focusedRoutes.remove(destination.route)
+                        onItemFocusChanged(destination.route, false)
+                        scope.launch {
+                            delay(80)
+                            if (focusedRoutes.isEmpty()) railHasFocus = false
+                        }
+                    }
                 }
             )
         }
 
         Spacer(Modifier.weight(1f))
 
-        Column(modifier = Modifier.padding(horizontal = 10.dp)) {
-            Text(
-                text = if (loggedIn) "Angemeldet" else "Gastmodus",
-                style = MaterialTheme.typography.labelLarge,
-                color = if (loggedIn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            if (loggedIn && username.isNotBlank()) {
-                Text(
-                    text = username,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+        AnimatedVisibility(
+            visible = expanded,
+            enter = fadeIn(tween(140)),
+            exit = fadeOut(tween(90))
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (loggedIn) ProxerRed else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (loggedIn) "Angemeldet" else "Gastmodus",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (loggedIn) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+                if (loggedIn && username.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = username,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 16.dp)
+                    )
+                }
             }
         }
     }
@@ -255,7 +408,10 @@ private fun TvRail(navController: NavHostController, loggedIn: Boolean, username
 private fun RailItem(
     destination: RailDestination,
     selected: Boolean,
-    onClick: () -> Unit
+    expanded: Boolean,
+    focusRequester: FocusRequester,
+    onClick: () -> Unit,
+    onFocusChanged: (Boolean) -> Unit
 ) {
     val containerColor = if (selected) {
         MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
@@ -277,7 +433,9 @@ private fun RailItem(
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
-            .height(56.dp),
+            .height(54.dp)
+            .focusRequester(focusRequester)
+            .onFocusChanged { onFocusChanged(it.isFocused) },
         shape = CardDefaults.shape(shape = TvCardShape),
         colors = CardDefaults.colors(
             containerColor = containerColor,
@@ -293,28 +451,37 @@ private fun RailItem(
             focusedBorder = Border(BorderStroke(2.dp, MaterialTheme.colorScheme.primary), shape = TvCardShape)
         ),
         glow = CardDefaults.glow(
-            focusedGlow = Glow(MaterialTheme.colorScheme.primary.copy(alpha = 0.28f), 8.dp)
+            focusedGlow = Glow(MaterialTheme.colorScheme.primary.copy(alpha = 0.28f), 10.dp)
         )
     ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = if (expanded) 14.dp else 0.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (expanded) Arrangement.Start else Arrangement.Center
         ) {
             Icon(
                 imageVector = destination.icon,
-                contentDescription = null,
+                contentDescription = destination.label,
                 tint = contentColor,
                 modifier = Modifier.size(24.dp)
             )
-            Spacer(Modifier.width(14.dp))
-            Text(
-                text = destination.label,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                maxLines = 1
-            )
+            AnimatedVisibility(
+                visible = expanded,
+                enter = fadeIn(tween(140)),
+                exit = fadeOut(tween(90))
+            ) {
+                Row {
+                    Spacer(Modifier.width(14.dp))
+                    Text(
+                        text = destination.label,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1
+                    )
+                }
+            }
         }
     }
 }

@@ -7,6 +7,10 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.view.SurfaceView
 import android.view.WindowManager
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -47,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
@@ -80,15 +85,16 @@ import me.proxer.library.enums.AnimeLanguage
 import me.proxer.tv.TvSource
 import me.proxer.tv.TvViewModel
 import me.proxer.tv.aniskip.SkipTime
+import me.proxer.tv.ui.components.TvBadge
 import me.proxer.tv.ui.components.TvCardShape
 import me.proxer.tv.ui.components.TvChoiceDialog
 import me.proxer.tv.ui.components.TvEmptyState
 import me.proxer.tv.ui.components.TvErrorState
-import me.proxer.tv.ui.components.TvLoadingState
+import me.proxer.tv.ui.components.TvListRowSkeleton
 import me.proxer.tv.ui.components.TvOutlinedButton
 import me.proxer.tv.ui.components.TvPrimaryButton
 import me.proxer.tv.ui.label
-import me.proxer.tv.ui.theme.ProxerOrange
+import me.proxer.tv.ui.theme.ProxerRed
 import kotlin.math.roundToInt
 
 private const val NEXT_EPISODE_THRESHOLD = 0.9f
@@ -115,6 +121,7 @@ fun WatchScreen(
         is StreamResolutionResult.Video -> {
             Media3VideoPlayer(
                 video = result,
+                title = anime?.title ?: "Anime",
                 entryId = entryId,
                 episode = episode,
                 language = language,
@@ -194,24 +201,28 @@ private fun SourceSelectionScreen(
             .padding(horizontal = 40.dp, vertical = 28.dp)
     ) {
         Text(
+            text = "QUELLE AUSWÄHLEN",
+            style = MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.primary)
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
             text = title,
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.headlineLarge,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        Spacer(Modifier.height(4.dp))
-        Text("Quelle auswählen", style = MaterialTheme.typography.headlineLarge)
         Spacer(Modifier.height(4.dp))
         Text(
             text = "Folge $episode · ${language.label()}",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(22.dp))
 
         when {
-            loading -> TvLoadingState(message = "Quellen werden geladen …")
+            loading -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                repeat(4) { TvListRowSkeleton(showPoster = false) }
+            }
             error != null && sources.isEmpty() -> TvErrorState(message = error, onRetry = onRetry)
             sources.isEmpty() -> TvEmptyState("Keine Quellen für diese Folge verfügbar.")
             else -> {
@@ -261,32 +272,41 @@ private fun SourceRow(
         modifier = modifier.fillMaxWidth(),
         shape = CardDefaults.shape(shape = TvCardShape),
         colors = CardDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surface,
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
             contentColor = MaterialTheme.colorScheme.onSurface,
             focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
             focusedContentColor = MaterialTheme.colorScheme.onSurface
         ),
         scale = CardDefaults.scale(scale = 1f, focusedScale = 1.02f),
         border = CardDefaults.border(
-            border = Border(BorderStroke(1.dp, MaterialTheme.colorScheme.borderVariant), shape = TvCardShape),
-            focusedBorder = Border(BorderStroke(3.dp, MaterialTheme.colorScheme.primary), shape = TvCardShape)
+            border = Border.None,
+            focusedBorder = Border(BorderStroke(2.dp, MaterialTheme.colorScheme.primary), shape = TvCardShape)
         ),
         glow = CardDefaults.glow(
-            focusedGlow = Glow(MaterialTheme.colorScheme.primary.copy(alpha = 0.3f), 8.dp)
+            focusedGlow = Glow(MaterialTheme.colorScheme.primary.copy(alpha = 0.32f), 12.dp)
         )
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 16.dp),
+                .padding(horizontal = 18.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = Icons.Default.PlayArrow,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(24.dp)
-            )
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                colors = SurfaceDefaults.colors(
+                    containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                    contentColor = MaterialTheme.colorScheme.primary
+                )
+            ) {
+                Box(modifier = Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
             Spacer(Modifier.width(14.dp))
             Text(
                 text = source.hosterName,
@@ -295,39 +315,13 @@ private fun SourceRow(
                 modifier = Modifier.weight(1f)
             )
             if (source.isAiring) {
-                BadgePill(text = "Airing", highlighted = true)
+                TvBadge(text = "Airing", highlighted = true)
                 Spacer(Modifier.width(8.dp))
             }
             if (source.isOfficial) {
-                BadgePill(text = "Offiziell", highlighted = false)
+                TvBadge(text = "Offiziell")
             }
         }
-    }
-}
-
-@Composable
-private fun BadgePill(text: String, highlighted: Boolean) {
-    val containerColor = if (highlighted) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant
-    }
-    val contentColor = if (highlighted) {
-        MaterialTheme.colorScheme.onPrimary
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
-    Surface(
-        shape = RoundedCornerShape(6.dp),
-        colors = SurfaceDefaults.colors(containerColor = containerColor, contentColor = contentColor)
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-        )
     }
 }
 
@@ -341,7 +335,7 @@ private fun WatchMessageScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(Brush.verticalGradient(listOf(Color(0xFF15181E), Color.Black)))
             .padding(48.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
@@ -352,14 +346,18 @@ private fun WatchMessageScreen(
             color = Color.White
         )
         Spacer(Modifier.height(6.dp))
-        Text("Folge $episode", style = MaterialTheme.typography.bodyLarge, color = Color.LightGray)
-        Spacer(Modifier.height(20.dp))
+        Text(
+            text = "Folge $episode",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Spacer(Modifier.height(14.dp))
         Text(
             text = message,
             style = MaterialTheme.typography.bodyLarge,
-            color = Color.LightGray
+            color = Color.White.copy(alpha = 0.78f)
         )
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(26.dp))
         TvOutlinedButton(text = "Andere Quelle wählen", onClick = onBackToSources)
     }
 }
@@ -368,6 +366,7 @@ private fun WatchMessageScreen(
 @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 private fun Media3VideoPlayer(
     video: StreamResolutionResult.Video,
+    title: String,
     entryId: String,
     episode: Int,
     language: AnimeLanguage,
@@ -619,9 +618,9 @@ private fun Media3VideoPlayer(
                 tint = Color.White,
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .size(72.dp)
-                    .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(36.dp))
-                    .padding(18.dp)
+                    .size(76.dp)
+                    .background(Color.Black.copy(alpha = 0.58f), RoundedCornerShape(38.dp))
+                    .padding(20.dp)
             )
         }
         feedbackText?.let { text ->
@@ -631,24 +630,52 @@ private fun Media3VideoPlayer(
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 40.dp)
-                    .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .padding(bottom = 136.dp)
+                    .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
             )
         }
-        if (controlsVisible) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                colors = SurfaceDefaults.colors(
-                    containerColor = Color.Black.copy(alpha = 0.68f),
-                    contentColor = Color.White
-                ),
+        AnimatedVisibility(
+            visible = controlsVisible,
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(220)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+        ) {
+            Box(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 20.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0f to Color.Transparent,
+                                0.45f to Color.Black.copy(alpha = 0.55f),
+                                1f to Color.Black.copy(alpha = 0.92f)
+                            )
+                        )
+                    )
+                    .padding(start = 28.dp, end = 28.dp, top = 44.dp, bottom = 20.dp)
             ) {
                 Column {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "Folge $episode · ${language.label()}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White.copy(alpha = 0.75f)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
                     val progress = if (duration > 0L) {
                         (position / duration.toFloat()).coerceIn(0f, 1f)
                     } else {
@@ -657,32 +684,29 @@ private fun Media3VideoPlayer(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                            .padding(top = 16.dp)
-                            .height(6.dp)
+                            .height(5.dp)
                             .background(Color.White.copy(alpha = 0.22f), RoundedCornerShape(3.dp))
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxHeight()
                                 .fillMaxWidth(progress)
-                                .background(ProxerOrange, RoundedCornerShape(3.dp))
+                                .background(ProxerRed, RoundedCornerShape(3.dp))
                         )
                     }
+                    Spacer(Modifier.height(8.dp))
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
                             text = formatPlaybackPosition(position),
-                            color = Color.White,
+                            color = Color.White.copy(alpha = 0.85f),
                             style = MaterialTheme.typography.bodyMedium
                         )
                         Text(
-                            text = formatPlaybackPosition(duration),
-                            color = Color.White,
+                            text = if (duration > 0L) formatPlaybackPosition(duration) else "",
+                            color = Color.White.copy(alpha = 0.85f),
                             style = MaterialTheme.typography.bodyMedium
                         )
                     }
@@ -693,7 +717,7 @@ private fun Media3VideoPlayer(
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(start = 32.dp, bottom = 82.dp)
+                    .padding(start = 32.dp, bottom = 132.dp)
             ) {
                 Text(
                     text = if (skipButtonFocused) {
@@ -705,8 +729,8 @@ private fun Media3VideoPlayer(
                     color = Color.White,
                     modifier = Modifier
                         .padding(start = 4.dp, bottom = 6.dp)
-                        .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .background(Color.Black.copy(alpha = 0.68f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
                 )
                 TvPrimaryButton(
                     text = if (skipTime.type == "op") "Intro überspringen" else "Outro überspringen",

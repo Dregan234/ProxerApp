@@ -4,6 +4,7 @@ package me.proxer.tv.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,9 +32,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,8 +56,9 @@ import me.proxer.tv.ui.components.TvConfirmDialog
 import me.proxer.tv.ui.components.TvEmptyState
 import me.proxer.tv.ui.components.TvErrorState
 import me.proxer.tv.ui.components.TvIconButton
-import me.proxer.tv.ui.components.TvLoadingState
+import me.proxer.tv.ui.components.TvListRowSkeleton
 import me.proxer.tv.ui.label
+import me.proxer.tv.ui.theme.TvDimens
 
 @Composable
 fun BookmarksScreen(
@@ -68,6 +72,7 @@ fun BookmarksScreen(
     var pendingDelete by remember { mutableStateOf<TvBookmark?>(null) }
 
     val listState = rememberLazyListState()
+    val refreshRequester = remember { FocusRequester() }
     val focusRequesters = remember { mutableMapOf<String, FocusRequester>() }
     var focusedBookmarkId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingFocusId by remember { mutableStateOf<String?>(null) }
@@ -75,6 +80,13 @@ fun BookmarksScreen(
 
     LaunchedEffect(loggedIn) {
         if (loggedIn) viewModel.loadBookmarks()
+    }
+
+    LaunchedEffect(bookmarks.size, loading) {
+        if (loggedIn && !loading && bookmarks.isEmpty() && initialFocusHandled) {
+            delay(120)
+            runCatching { refreshRequester.requestFocus() }
+        }
     }
 
     val defaultBookmarkId = remember(bookmarks) {
@@ -104,7 +116,7 @@ fun BookmarksScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 40.dp, vertical = 32.dp)
+            .padding(horizontal = TvDimens.ScreenHorizontal, vertical = TvDimens.ScreenVertical)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -123,14 +135,17 @@ fun BookmarksScreen(
                 icon = Icons.Default.Refresh,
                 contentDescription = "Aktualisieren",
                 onClick = { viewModel.loadBookmarks() },
-                enabled = loggedIn && !loading
+                enabled = loggedIn && !loading,
+                modifier = Modifier.focusRequester(refreshRequester)
             )
         }
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(20.dp))
 
         when {
             !loggedIn -> TvEmptyState("Melde dich im Konto-Bereich an, um deine Merkliste zu sehen.")
-            loading && bookmarks.isEmpty() -> TvLoadingState(message = "Merkliste wird geladen …")
+            loading && bookmarks.isEmpty() -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                repeat(4) { TvListRowSkeleton() }
+            }
             error != null && bookmarks.isEmpty() -> TvErrorState(
                 message = error.orEmpty(),
                 onRetry = { viewModel.loadBookmarks() }
@@ -210,13 +225,13 @@ private fun BookmarkRow(
             focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
             focusedContentColor = MaterialTheme.colorScheme.onSurface
         ),
-        scale = CardDefaults.scale(scale = 1f, focusedScale = 1.02f),
+        scale = CardDefaults.scale(scale = 1f, focusedScale = 1.03f),
         border = CardDefaults.border(
             border = Border.None,
-            focusedBorder = Border(BorderStroke(3.dp, MaterialTheme.colorScheme.primary), shape = TvCardShape)
+            focusedBorder = Border(BorderStroke(2.dp, MaterialTheme.colorScheme.primary), shape = TvCardShape)
         ),
         glow = CardDefaults.glow(
-            focusedGlow = Glow(MaterialTheme.colorScheme.primary.copy(alpha = 0.3f), 8.dp)
+            focusedGlow = Glow(MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), 12.dp)
         )
     ) {
         Row(
@@ -230,8 +245,10 @@ private fun BookmarkRow(
                 contentDescription = bookmark.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(width = 76.dp, height = 108.dp)
-                    .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(8.dp))
+                    .size(width = 64.dp, height = 88.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(8.dp))
             )
             Spacer(Modifier.width(18.dp))
             Column(modifier = Modifier.weight(1f)) {

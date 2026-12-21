@@ -41,6 +41,8 @@ class StorageHelper(
         const val LAST_ANIME_POSITION_PREFIX = "last_anime_time_"
         const val LOCAL_WATCH_PROGRESS = "local_watch_progress"
         const val MAX_LOCAL_WATCH_PROGRESS = 40
+        const val RECENT_SEARCHES = "recent_searches"
+        const val MAX_RECENT_SEARCHES = 8
 
         private const val DEFAULT_CHAT_INTERVAL = 10_000L
         private const val MAX_CHAT_INTERVAL = 850_000L
@@ -225,6 +227,33 @@ class StorageHelper(
         sharedPreferences.edit {
             putString(LOCAL_WATCH_PROGRESS, watchProgressAdapter.toJson(updated))
         }
+    }
+
+    fun getRecentSearches(): List<String> {
+        val json = sharedPreferences.getString(RECENT_SEARCHES, null) ?: return emptyList()
+
+        return runCatching { recentSearchesAdapter.fromJson(json) }.getOrNull().orEmpty()
+    }
+
+    fun addRecentSearch(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+
+        val updated = (listOf(trimmed) + getRecentSearches().filterNot { it.equals(trimmed, ignoreCase = true) })
+            .take(MAX_RECENT_SEARCHES)
+
+        sharedPreferences.edit {
+            putString(RECENT_SEARCHES, recentSearchesAdapter.toJson(updated))
+        }
+    }
+
+    fun clearRecentSearches() {
+        sharedPreferences.edit { remove(RECENT_SEARCHES) }
+    }
+
+    private val recentSearchesAdapter by lazy {
+        val type = Types.newParameterizedType(List::class.java, String::class.java)
+        moshi.adapter<List<String>>(type)
     }
 
     private val watchProgressAdapter by lazy {

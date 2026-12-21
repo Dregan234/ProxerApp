@@ -42,15 +42,18 @@ import me.proxer.tv.filterAndSortAiring
 import me.proxer.tv.ui.components.TvEmptyState
 import me.proxer.tv.ui.components.TvErrorState
 import me.proxer.tv.ui.components.TvFilterChip
-import me.proxer.tv.ui.components.TvLoadingState
 import me.proxer.tv.ui.components.TvOutlinedButton
 import me.proxer.tv.ui.components.TvPosterCard
+import me.proxer.tv.ui.components.TvPosterGridSkeleton
 import me.proxer.tv.ui.components.TvRefreshButton
 import me.proxer.tv.ui.formatTime
 import me.proxer.tv.ui.ratingLabel
 import me.proxer.tv.ui.shortLabel
+import me.proxer.tv.ui.theme.TvDimens
 import org.threeten.bp.Instant
 import org.threeten.bp.ZoneId
+
+private const val AIRING_GRID_COLUMNS = 5
 
 @Composable
 fun AiringScreen(
@@ -106,7 +109,7 @@ fun AiringScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 32.dp, vertical = 24.dp)
+            .padding(horizontal = TvDimens.ScreenHorizontal, vertical = TvDimens.ScreenVertical)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -133,9 +136,8 @@ fun AiringScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Tag",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                text = "TAG",
+                style = MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
             )
             Spacer(Modifier.width(14.dp))
             LazyRow(
@@ -163,9 +165,8 @@ fun AiringScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Sortierung",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                text = "SORTIERUNG",
+                style = MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
             )
             Spacer(Modifier.width(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -187,7 +188,11 @@ fun AiringScreen(
 
         val hasData = entries.isNotEmpty()
         when {
-            state.isLoading && !hasData -> TvLoadingState(message = "Airing-Anime werden geladen …")
+            state.isLoading && !hasData -> TvPosterGridSkeleton(
+                columns = AIRING_GRID_COLUMNS,
+                rows = 3,
+                modifier = Modifier.fillMaxWidth()
+            )
             state.error != null && !hasData -> TvErrorState(
                 message = state.error.orEmpty(),
                 onRetry = { viewModel.loadAiring(force = true) }
@@ -214,14 +219,14 @@ fun AiringScreen(
                 }
 
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(140.dp),
+                    columns = GridCells.Fixed(AIRING_GRID_COLUMNS),
                     state = gridState,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
-                    contentPadding = PaddingValues(top = 8.dp, bottom = 36.dp),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 36.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    verticalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
                     itemsIndexed(filtered, key = { _, item -> item.entryId }) { _, entry ->
                         val requester = focusRequesters.getOrPut(entry.entryId) { FocusRequester() }
@@ -251,7 +256,8 @@ fun AiringScreen(
                                 .focusRequester(requester)
                                 .onFocusChanged { if (it.isFocused) focusedEntryId = entry.entryId },
                             badge = if (isToday) "Heute" else "Airing",
-                            width = 140.dp
+                            width = 148.dp,
+                            fillWidth = true
                         )
                     }
                 }

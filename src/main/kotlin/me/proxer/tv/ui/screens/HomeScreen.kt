@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.runtime.Composable
@@ -28,11 +29,15 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -42,10 +47,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import me.proxer.tv.HomeHero
 import me.proxer.tv.TvAnime
 import me.proxer.tv.TvBookmark
@@ -54,19 +61,23 @@ import me.proxer.tv.TvSectionState
 import me.proxer.tv.TvViewModel
 import me.proxer.tv.ui.components.TvCardShape
 import me.proxer.tv.ui.components.TvErrorState
-import me.proxer.tv.ui.components.TvLoadingState
 import me.proxer.tv.ui.components.TvPosterCard
 import me.proxer.tv.ui.components.TvPrimaryButton
 import me.proxer.tv.ui.components.TvRefreshButton
 import me.proxer.tv.ui.components.TvSectionHeader
+import me.proxer.tv.ui.components.TvSkeletonBox
+import me.proxer.tv.ui.components.TvSkeletonRow
+import me.proxer.tv.ui.components.rememberShimmerBrush
 import me.proxer.tv.ui.formatTime
 import me.proxer.tv.ui.label
 import me.proxer.tv.ui.ratingLabel
 import me.proxer.tv.ui.shortLabel
+import me.proxer.tv.ui.theme.TvDimens
 
 private const val HERO_ACTION_KEY = "hero_action"
 private const val HOME_REFRESH_KEY = "home_refresh"
-private const val HERO_SECTION_HEIGHT = 280
+private const val HERO_SECTION_HEIGHT = 312
+private const val HERO_POSTER_WIDTH = 152
 
 private data class HomeCardItem(
     val key: String,
@@ -185,6 +196,15 @@ fun HomeScreen(
         }
     }
 
+    val pendingSkeletonTitles = buildList {
+        if (popular.data.isNullOrEmpty() && popular.error == null && !popular.isLoaded) add("Beliebt")
+        if (topRated.data.isNullOrEmpty() && topRated.error == null && !topRated.isLoaded) add("Top bewertet")
+        if (airing.data.isNullOrEmpty() && airing.error == null && !airing.isLoaded) add("Aktuell airing")
+    }
+
+    val sections = listOf(popular, topRated, airing)
+    val anyFinished = sections.any { it.isLoaded || it.error != null }
+    val focusReady = hero.data != null || anyFinished
     val defaultFocusKey = remember(hero.data, rows) {
         when {
             hero.data != null -> HERO_ACTION_KEY
@@ -192,12 +212,14 @@ fun HomeScreen(
         }
     }
 
-    LaunchedEffect(defaultFocusKey, initialFocusPlanned) {
-        if (!initialFocusPlanned && defaultFocusKey != null) {
+    LaunchedEffect(focusReady, defaultFocusKey, initialFocusPlanned) {
+        if (!initialFocusPlanned && focusReady && defaultFocusKey != null) {
             pendingFocusKey = focusedKey ?: defaultFocusKey
             initialFocusPlanned = true
         }
     }
+
+    val scope = rememberCoroutineScope()
 
     val rowKeys = rows.map { it.key }
     LaunchedEffect(pendingFocusKey, rowKeys) {
@@ -211,10 +233,7 @@ fun HomeScreen(
         }
     }
 
-    val sections = listOf(popular, topRated, airing)
-    val anyData = hero.data != null ||
-        rows.isNotEmpty()
-    val anyFinished = sections.any { it.isLoaded || it.error != null }
+    val anyData = hero.data != null || rows.isNotEmpty()
     val allFailed = !anyData && sections.all { it.error != null }
     val refreshing = hero.isLoading ||
         popular.isLoading ||
@@ -224,7 +243,7 @@ fun HomeScreen(
         bookmarksLoading
 
     when {
-        !anyData && !anyFinished -> TvLoadingState(message = "Startseite wird geladen …")
+        !anyData && !anyFinished -> HomeLoadingSkeleton()
         allFailed -> TvErrorState(
             message = popular.error ?: topRated.error ?: airing.error.orEmpty(),
             onRetry = { viewModel.loadHome(force = true) }
@@ -244,7 +263,10 @@ fun HomeScreen(
                         },
                         pendingFocusKey = pendingFocusKey,
                         onFocusRequestHandled = { pendingFocusKey = null },
-                        onDetailsClick = { hero.data?.let { onAnimeSelected(it.anime) } }
+                        onDetailsClick = { hero.data?.let { onAnimeSelected(it.anime) } },
+                        onDetailsFocused = {
+                            scope.launch { listState.animateScrollToItem(0) }
+                        }
                     )
                 }
                 items(rows, key = { it.key }) { row ->
@@ -255,6 +277,9 @@ fun HomeScreen(
                         onFocusRequestHandled = { pendingFocusKey = null },
                         onFocused = { focusedKey = it }
                     )
+                }
+                items(pendingSkeletonTitles, key = { "skeleton:$it" }) { title ->
+                    HomeSkeletonRow(title = title)
                 }
             }
 
@@ -300,20 +325,106 @@ private fun TvAnime.toHomeCardItem(rowKey: String, onAnimeSelected: (TvAnime) ->
 }
 
 @Composable
+private fun HomeLoadingSkeleton() {
+    Column(modifier = Modifier.fillMaxSize()) {
+        HomeHeroSkeleton()
+        Spacer(Modifier.height(24.dp))
+        TvSkeletonRow()
+        Spacer(Modifier.height(22.dp))
+        TvSkeletonRow()
+        Spacer(Modifier.height(22.dp))
+        TvSkeletonRow()
+    }
+}
+
+@Composable
+private fun HomeHeroSkeleton() {
+    val brush = rememberShimmerBrush()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(HERO_SECTION_HEIGHT.dp)
+            .padding(horizontal = TvDimens.ScreenHorizontal, vertical = 24.dp),
+        verticalAlignment = Alignment.Bottom
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 36.dp)) {
+            TvSkeletonBox(Modifier.width(96.dp).height(14.dp), RoundedCornerShape(5.dp), brush)
+            Spacer(Modifier.height(14.dp))
+            TvSkeletonBox(Modifier.fillMaxWidth(0.78f).height(34.dp), RoundedCornerShape(8.dp), brush)
+            Spacer(Modifier.height(12.dp))
+            TvSkeletonBox(Modifier.fillMaxWidth(0.45f).height(16.dp), RoundedCornerShape(5.dp), brush)
+            Spacer(Modifier.height(16.dp))
+            TvSkeletonBox(Modifier.fillMaxWidth().height(14.dp), RoundedCornerShape(5.dp), brush)
+            Spacer(Modifier.height(8.dp))
+            TvSkeletonBox(Modifier.fillMaxWidth(0.92f).height(14.dp), RoundedCornerShape(5.dp), brush)
+            Spacer(Modifier.height(8.dp))
+            TvSkeletonBox(Modifier.fillMaxWidth(0.6f).height(14.dp), RoundedCornerShape(5.dp), brush)
+            Spacer(Modifier.height(20.dp))
+            TvSkeletonBox(Modifier.width(128.dp).height(44.dp), RoundedCornerShape(10.dp), brush)
+        }
+        TvSkeletonBox(
+            modifier = Modifier.width(HERO_POSTER_WIDTH.dp).aspectRatio(2f / 3f),
+            shape = TvCardShape,
+            brush = brush
+        )
+    }
+}
+
+@Composable
+private fun HomeSkeletonRow(title: String) {
+    Column(modifier = Modifier.padding(top = 22.dp)) {
+        TvSectionHeader(
+            title = title,
+            modifier = Modifier.padding(horizontal = TvDimens.ScreenHorizontal)
+        )
+        Spacer(Modifier.height(12.dp))
+        val brush = rememberShimmerBrush()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clipToBounds()
+                .padding(horizontal = TvDimens.ScreenHorizontal),
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            repeat(6) {
+                Column(modifier = Modifier.width(TvDimens.HomePosterWidth)) {
+                    TvSkeletonBox(
+                        modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f),
+                        shape = TvCardShape,
+                        brush = brush
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    TvSkeletonBox(
+                        modifier = Modifier.fillMaxWidth(0.85f).height(14.dp),
+                        shape = RoundedCornerShape(5.dp),
+                        brush = brush
+                    )
+                    Spacer(Modifier.height(7.dp))
+                    TvSkeletonBox(
+                        modifier = Modifier.fillMaxWidth(0.55f).height(12.dp),
+                        shape = RoundedCornerShape(5.dp),
+                        brush = brush
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun HomeHeroSection(
     state: TvSectionState<HomeHero>,
     focusRequester: FocusRequester,
     onFocused: () -> Unit,
     pendingFocusKey: String?,
     onFocusRequestHandled: () -> Unit,
-    onDetailsClick: () -> Unit
+    onDetailsClick: () -> Unit,
+    onDetailsFocused: () -> Unit
 ) {
     val hero = state.data
     if (hero == null) {
         if (state.isLoading) {
-            Box(modifier = Modifier.fillMaxWidth().height(HERO_SECTION_HEIGHT.dp)) {
-                TvLoadingState()
-            }
+            HomeHeroSkeleton()
         } else {
             Spacer(Modifier.height(24.dp))
         }
@@ -327,7 +438,7 @@ private fun HomeHeroSection(
         info?.state?.label(),
         info?.year?.toString(),
         info?.episodeAmount?.takeIf { it > 0 }?.let { "$it Folgen" }
-    ).joinToString(" · ")
+    ).joinToString("  ·  ")
     val genres = (info?.genres ?: anime.genres).take(5).joinToString(" · ")
 
     LaunchedEffect(pendingFocusKey, hero.anime.id) {
@@ -350,22 +461,35 @@ private fun HomeHeroSection(
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
-                .blur(36.dp)
+                .blur(46.dp)
         )
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.45f))
+                .background(Color.Black.copy(alpha = 0.42f))
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        colorStops = arrayOf(
+                            0f to MaterialTheme.colorScheme.background.copy(alpha = 0.96f),
+                            0.5f to MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
+                            1f to MaterialTheme.colorScheme.background.copy(alpha = 0.22f)
+                        )
+                    )
+                )
         )
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        listOf(
-                            Color.Transparent,
-                            MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
-                            MaterialTheme.colorScheme.background
+                        colorStops = arrayOf(
+                            0f to Color.Transparent,
+                            0.55f to MaterialTheme.colorScheme.background.copy(alpha = 0.35f),
+                            1f to MaterialTheme.colorScheme.background
                         )
                     )
                 )
@@ -375,46 +499,43 @@ private fun HomeHeroSection(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .padding(horizontal = 32.dp, vertical = 16.dp),
+                .padding(horizontal = TvDimens.ScreenHorizontal, vertical = 22.dp),
             verticalAlignment = Alignment.Bottom
         ) {
-            AsyncImage(
-                model = anime.coverUrl,
-                contentDescription = anime.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .width(112.dp)
-                    .aspectRatio(2f / 3f)
-                    .border(1.dp, Color.White.copy(alpha = 0.16f), TvCardShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant, TvCardShape)
-            )
-            Spacer(Modifier.width(24.dp))
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f).padding(end = 32.dp)) {
+                Text(
+                    text = "IM FOKUS",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        letterSpacing = 1.4.sp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                )
                 if (info == null && state.isLoading) {
+                    Spacer(Modifier.height(6.dp))
                     Text(
                         text = "Wird geladen …",
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(Modifier.height(8.dp))
                 }
+                Spacer(Modifier.height(6.dp))
                 Text(
                     text = info?.title ?: anime.title,
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = MaterialTheme.typography.headlineLarge,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (metadata.isNotBlank()) {
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = metadata,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
                 if (genres.isNotBlank()) {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(5.dp))
                     Text(
                         text = genres,
                         style = MaterialTheme.typography.bodyMedium,
@@ -429,20 +550,38 @@ private fun HomeHeroSection(
                         text = info?.description.orEmpty(),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
-                        maxLines = 2,
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(16.dp))
                 TvPrimaryButton(
                     text = "Details",
                     onClick = onDetailsClick,
                     icon = Icons.Default.Info,
                     modifier = Modifier
                         .focusRequester(focusRequester)
-                        .onFocusChanged { if (it.isFocused) onFocused() }
+                        .onFocusChanged {
+                            if (it.isFocused) {
+                                onFocused()
+                                onDetailsFocused()
+                            }
+                        }
                 )
             }
+
+            AsyncImage(
+                model = anime.coverUrl,
+                contentDescription = anime.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .width(HERO_POSTER_WIDTH.dp)
+                    .aspectRatio(2f / 3f)
+                    .shadow(16.dp, TvCardShape)
+                    .clip(TvCardShape)
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), TvCardShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+            )
         }
     }
 }
@@ -457,18 +596,17 @@ private fun HomeRowSection(
 ) {
     val rowState = rememberLazyListState()
 
-    Column(modifier = Modifier.padding(top = 18.dp)) {
+    Column(modifier = Modifier.padding(top = 22.dp)) {
         TvSectionHeader(
             title = row.title,
-            modifier = Modifier.padding(horizontal = 32.dp)
+            modifier = Modifier.padding(horizontal = TvDimens.ScreenHorizontal)
         )
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
         LazyRow(
             state = rowState,
-            modifier = Modifier
-                .fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 32.dp),
-            horizontalArrangement = Arrangement.spacedBy(18.dp)
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = TvDimens.ScreenHorizontal),
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             items(row.items, key = { it.key }) { item ->
                 val requester = focusRequesters.getOrPut(item.key) { FocusRequester() }
@@ -490,7 +628,8 @@ private fun HomeRowSection(
                         .focusRequester(requester)
                         .onFocusChanged { if (it.isFocused) onFocused(item.key) },
                     progress = item.progress,
-                    badge = item.badge
+                    badge = item.badge,
+                    width = TvDimens.HomePosterWidth
                 )
             }
         }
