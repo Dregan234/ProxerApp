@@ -44,7 +44,6 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
-import androidx.tv.material3.Glow
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
@@ -225,13 +224,10 @@ private fun BookmarkRow(
             focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
             focusedContentColor = MaterialTheme.colorScheme.onSurface
         ),
-        scale = CardDefaults.scale(scale = 1f, focusedScale = 1.03f),
+        scale = CardDefaults.scale(scale = 1f, focusedScale = 1.02f),
         border = CardDefaults.border(
             border = Border.None,
             focusedBorder = Border(BorderStroke(2.dp, MaterialTheme.colorScheme.primary), shape = TvCardShape)
-        ),
-        glow = CardDefaults.glow(
-            focusedGlow = Glow(MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), 12.dp)
         )
     ) {
         Row(

@@ -46,15 +46,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,13 +61,13 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
-import androidx.tv.material3.Glow
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Tab
 import androidx.tv.material3.TabRow
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import kotlinx.coroutines.delay
 import me.proxer.app.util.extension.toAnimeLanguage
 import me.proxer.library.enums.AnimeLanguage
@@ -484,6 +483,13 @@ private fun DetailHero(
     ).joinToString("  ·  ")
     val genres = (info?.genres ?: anime.genres).take(6).joinToString(" · ")
     val synonyms = info?.synonyms.orEmpty().take(2).joinToString(" / ")
+    val context = LocalContext.current
+    val backdropRequest = remember(anime.coverUrl) {
+        ImageRequest.Builder(context)
+            .data(anime.coverUrl)
+            .size(96, 96)
+            .build()
+    }
 
     LaunchedEffect(pendingFocusKey, anime.id) {
         if (pendingFocusKey == PRIMARY_ACTION_KEY) {
@@ -500,21 +506,20 @@ private fun DetailHero(
             .background(MaterialTheme.colorScheme.surface)
     ) {
         AsyncImage(
-            model = anime.coverUrl,
+            model = backdropRequest,
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.matchParentSize().blur(46.dp)
+            modifier = Modifier.matchParentSize()
         )
-        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.44f)))
         Box(
             modifier = Modifier
                 .matchParentSize()
                 .background(
                     Brush.horizontalGradient(
                         colorStops = arrayOf(
-                            0f to MaterialTheme.colorScheme.background.copy(alpha = 0.96f),
-                            0.5f to MaterialTheme.colorScheme.background.copy(alpha = 0.74f),
-                            1f to MaterialTheme.colorScheme.background.copy(alpha = 0.24f)
+                            0f to MaterialTheme.colorScheme.background.copy(alpha = 0.97f),
+                            0.5f to MaterialTheme.colorScheme.background.copy(alpha = 0.78f),
+                            1f to MaterialTheme.colorScheme.background.copy(alpha = 0.30f)
                         )
                     )
                 )
@@ -525,8 +530,8 @@ private fun DetailHero(
                 .background(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
-                            0f to Color.Transparent,
-                            0.55f to MaterialTheme.colorScheme.background.copy(alpha = 0.35f),
+                            0f to MaterialTheme.colorScheme.background.copy(alpha = 0.18f),
+                            0.55f to MaterialTheme.colorScheme.background.copy(alpha = 0.42f),
                             1f to MaterialTheme.colorScheme.background
                         )
                     )
@@ -633,7 +638,6 @@ private fun DetailHero(
                 modifier = Modifier
                     .width(DETAIL_HERO_POSTER_WIDTH.dp)
                     .aspectRatio(2f / 3f)
-                    .shadow(16.dp, TvCardShape)
                     .clip(TvCardShape)
                     .border(1.dp, Color.White.copy(alpha = 0.14f), TvCardShape)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
@@ -883,13 +887,10 @@ private fun EpisodeTile(
             pressedContainerColor = ProxerSurfaceElevated,
             pressedContentColor = MaterialTheme.colorScheme.onSurface
         ),
-        scale = CardDefaults.scale(scale = 1f, focusedScale = 1.04f),
+        scale = CardDefaults.scale(scale = 1f, focusedScale = 1.03f),
         border = CardDefaults.border(
             border = restingBorder,
             focusedBorder = Border(BorderStroke(2.dp, MaterialTheme.colorScheme.primary), shape = TvCardShape)
-        ),
-        glow = CardDefaults.glow(
-            focusedGlow = Glow(MaterialTheme.colorScheme.primary.copy(alpha = 0.32f), 10.dp)
         )
     ) {
         Box(modifier = Modifier.fillMaxSize()) {

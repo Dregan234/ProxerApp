@@ -34,16 +34,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,6 +50,8 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import me.proxer.tv.HomeHero
@@ -222,6 +223,12 @@ fun HomeScreen(
     }
 
     val scope = rememberCoroutineScope()
+    val heroScrollJob = remember { mutableStateOf<Job?>(null) }
+
+    fun cancelHeroScroll() {
+        heroScrollJob.value?.cancel()
+        heroScrollJob.value = null
+    }
 
     val rowKeys = rows.map { it.key }
     LaunchedEffect(pendingFocusKey, rowKeys) {
@@ -267,8 +274,13 @@ fun HomeScreen(
                         onFocusRequestHandled = { pendingFocusKey = null },
                         onDetailsClick = { hero.data?.let { onAnimeSelected(it.anime) } },
                         onDetailsFocused = {
-                            scope.launch { listState.animateScrollToItem(0) }
-                        }
+                            cancelHeroScroll()
+                            heroScrollJob.value = scope.launch {
+                                delay(120)
+                                listState.animateScrollToItem(0)
+                            }
+                        },
+                        onDetailsBlurred = { cancelHeroScroll() }
                     )
                 }
                 items(rows, key = { it.key }) { row ->
@@ -277,7 +289,10 @@ fun HomeScreen(
                         focusRequesters = focusRequesters,
                         pendingFocusKey = pendingFocusKey,
                         onFocusRequestHandled = { pendingFocusKey = null },
-                        onFocused = { focusedKey = it }
+                        onFocused = {
+                            focusedKey = it
+                            cancelHeroScroll()
+                        }
                     )
                 }
                 items(pendingSkeletonTitles, key = { "skeleton:$it" }) { title ->
@@ -302,7 +317,12 @@ fun HomeScreen(
                     .align(Alignment.TopEnd)
                     .padding(top = 16.dp, end = 20.dp)
                     .focusRequester(refreshRequester)
-                    .onFocusChanged { if (it.isFocused) focusedKey = HOME_REFRESH_KEY }
+                    .onFocusChanged {
+                        if (it.isFocused) {
+                            focusedKey = HOME_REFRESH_KEY
+                            cancelHeroScroll()
+                        }
+                    }
             )
         }
     }
@@ -421,7 +441,8 @@ private fun HomeHeroSection(
     pendingFocusKey: String?,
     onFocusRequestHandled: () -> Unit,
     onDetailsClick: () -> Unit,
-    onDetailsFocused: () -> Unit
+    onDetailsFocused: () -> Unit,
+    onDetailsBlurred: () -> Unit
 ) {
     val hero = state.data
     if (hero == null) {
@@ -442,6 +463,13 @@ private fun HomeHeroSection(
         info?.episodeAmount?.takeIf { it > 0 }?.let { "$it Folgen" }
     ).joinToString("  ·  ")
     val genres = (info?.genres ?: anime.genres).take(5).joinToString(" · ")
+    val context = LocalContext.current
+    val backdropRequest = remember(anime.coverUrl) {
+        ImageRequest.Builder(context)
+            .data(anime.coverUrl)
+            .size(96, 96)
+            .build()
+    }
 
     LaunchedEffect(pendingFocusKey, hero.anime.id) {
         if (pendingFocusKey == HERO_ACTION_KEY) {
@@ -458,17 +486,10 @@ private fun HomeHeroSection(
             .background(MaterialTheme.colorScheme.surface)
     ) {
         AsyncImage(
-            model = anime.coverUrl,
+            model = backdropRequest,
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxSize()
-                .blur(46.dp)
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.42f))
+            modifier = Modifier.fillMaxSize()
         )
         Box(
             modifier = Modifier
@@ -476,9 +497,9 @@ private fun HomeHeroSection(
                 .background(
                     Brush.horizontalGradient(
                         colorStops = arrayOf(
-                            0f to MaterialTheme.colorScheme.background.copy(alpha = 0.96f),
-                            0.5f to MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
-                            1f to MaterialTheme.colorScheme.background.copy(alpha = 0.22f)
+                            0f to MaterialTheme.colorScheme.background.copy(alpha = 0.97f),
+                            0.5f to MaterialTheme.colorScheme.background.copy(alpha = 0.78f),
+                            1f to MaterialTheme.colorScheme.background.copy(alpha = 0.30f)
                         )
                     )
                 )
@@ -489,8 +510,8 @@ private fun HomeHeroSection(
                 .background(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
-                            0f to Color.Transparent,
-                            0.55f to MaterialTheme.colorScheme.background.copy(alpha = 0.35f),
+                            0f to MaterialTheme.colorScheme.background.copy(alpha = 0.18f),
+                            0.55f to MaterialTheme.colorScheme.background.copy(alpha = 0.42f),
                             1f to MaterialTheme.colorScheme.background
                         )
                     )
@@ -567,6 +588,8 @@ private fun HomeHeroSection(
                             if (it.isFocused) {
                                 onFocused()
                                 onDetailsFocused()
+                            } else {
+                                onDetailsBlurred()
                             }
                         }
                 )
@@ -579,7 +602,6 @@ private fun HomeHeroSection(
                 modifier = Modifier
                     .width(HERO_POSTER_WIDTH.dp)
                     .aspectRatio(2f / 3f)
-                    .shadow(16.dp, TvCardShape)
                     .clip(TvCardShape)
                     .border(1.dp, Color.White.copy(alpha = 0.14f), TvCardShape)
                     .background(MaterialTheme.colorScheme.surfaceVariant)

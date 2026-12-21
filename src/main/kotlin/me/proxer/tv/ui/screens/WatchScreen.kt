@@ -71,7 +71,6 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.tv.material3.Border
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
-import androidx.tv.material3.Glow
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
@@ -281,9 +280,6 @@ private fun SourceRow(
         border = CardDefaults.border(
             border = Border.None,
             focusedBorder = Border(BorderStroke(2.dp, MaterialTheme.colorScheme.primary), shape = TvCardShape)
-        ),
-        glow = CardDefaults.glow(
-            focusedGlow = Glow(MaterialTheme.colorScheme.primary.copy(alpha = 0.32f), 12.dp)
         )
     ) {
         Row(

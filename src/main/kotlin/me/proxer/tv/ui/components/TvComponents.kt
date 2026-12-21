@@ -79,7 +79,6 @@ import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.FilterChip
 import androidx.tv.material3.FilterChipDefaults
-import androidx.tv.material3.Glow
 import androidx.tv.material3.Icon
 import androidx.tv.material3.IconButton
 import androidx.tv.material3.IconButtonDefaults
@@ -450,13 +449,10 @@ fun TvPosterCard(
             pressedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
             pressedContentColor = MaterialTheme.colorScheme.onSurface
         ),
-        scale = CardDefaults.scale(scale = 1f, focusedScale = 1.05f),
+        scale = CardDefaults.scale(scale = 1f, focusedScale = 1.04f),
         border = CardDefaults.border(
             border = Border.None,
             focusedBorder = Border(BorderStroke(2.dp, MaterialTheme.colorScheme.primary), shape = TvCardShape)
-        ),
-        glow = CardDefaults.glow(
-            focusedGlow = Glow(MaterialTheme.colorScheme.primary.copy(alpha = 0.38f), 14.dp)
         ),
         interactionSource = interactionSource
     ) {
