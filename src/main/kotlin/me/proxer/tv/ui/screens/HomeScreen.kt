@@ -121,7 +121,9 @@ fun HomeScreen(
     }
 
     val rows = buildList {
-        val continueItems = continueWatching.data.orEmpty().map { entry ->
+        val continueItems = continueWatching.data.orEmpty()
+            .distinctBy { it.entryId }
+            .map { entry ->
             HomeCardItem(
                 key = "continue:${entry.entryId}",
                 title = entry.title,
@@ -140,21 +142,21 @@ fun HomeScreen(
             add(HomeRowSpec("continue", "Weiter schauen", continueItems))
         }
 
-        val popularItems = popular.data.orEmpty().map { anime ->
+        val popularItems = popular.data.orEmpty().distinctBy { it.id }.map { anime ->
             anime.toHomeCardItem("popular", onAnimeSelected)
         }
         if (popularItems.isNotEmpty()) {
             add(HomeRowSpec("popular", "Beliebt", popularItems))
         }
 
-        val topItems = topRated.data.orEmpty().map { anime ->
+        val topItems = topRated.data.orEmpty().distinctBy { it.id }.map { anime ->
             anime.toHomeCardItem("top", onAnimeSelected)
         }
         if (topItems.isNotEmpty()) {
             add(HomeRowSpec("top", "Top bewertet", topItems))
         }
 
-        val airingItems = airing.data.orEmpty().map { entry ->
+        val airingItems = airing.data.orEmpty().distinctBy { it.entryId }.map { entry ->
             HomeCardItem(
                 key = "airing:${entry.entryId}",
                 title = entry.title,
@@ -180,7 +182,7 @@ fun HomeScreen(
             add(HomeRowSpec("airing", "Aktuell airing", airingItems))
         }
 
-        val bookmarkItems = bookmarks.map { bookmark ->
+        val bookmarkItems = bookmarks.distinctBy { it.id }.map { bookmark ->
             HomeCardItem(
                 key = "bookmarks:${bookmark.id}",
                 title = bookmark.title,

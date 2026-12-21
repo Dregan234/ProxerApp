@@ -38,24 +38,29 @@ fun filterAndSortAiring(
         }
     }
 
-    return when (sort) {
+    val sorted = when (sort) {
         AiringSort.AIR_TIME -> filtered.sortedBy { it.airTime }
         AiringSort.RATING -> filtered.sortedWith(
             compareByDescending<TvAiringEntry> { it.rating }.thenBy { it.airTime }
         )
         AiringSort.NAME -> filtered.sortedBy { it.title.lowercase() }
     }
+
+    return sorted.distinctBy { it.entryId }
 }
 
 fun mergeContinueWatching(
     local: List<TvContinueEntry>,
     history: List<TvContinueEntry>
 ): List<TvContinueEntry> {
-    val sortedLocal = local.sortedByDescending { it.updatedAt }
+    val sortedLocal = local
+        .sortedByDescending { it.updatedAt }
+        .distinctBy { it.entryId }
     val localIds = sortedLocal.mapTo(mutableSetOf()) { it.entryId }
     val historyOnly = history
         .filter { it.entryId !in localIds }
         .sortedByDescending { it.updatedAt }
+        .distinctBy { it.entryId }
 
     return (sortedLocal + historyOnly).take(MAX_CONTINUE_WATCHING_ENTRIES)
 }
