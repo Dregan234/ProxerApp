@@ -6,7 +6,8 @@ buildscript { scriptHandler ->
 plugins {
     id "com.android.application"
     id "org.jetbrains.kotlin.android"
-    id "org.jetbrains.kotlin.kapt"
+    id "org.jetbrains.kotlin.plugin.compose"
+    id "com.google.devtools.ksp"
 
     id "com.github.ben-manes.versions"
     id "io.gitlab.arturbosch.detekt"
@@ -35,10 +36,6 @@ android {
     buildFeatures {
         buildConfig = true
         compose = true
-    }
-
-    composeOptions {
-        kotlinCompilerExtensionVersion composeCompilerVersion
     }
 
     sourceSets {
@@ -205,10 +202,6 @@ tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).all {
         jvmTarget = javaVersion.toString()
         freeCompilerArgs = ["-Xjsr305=strict", "-progressive"]
     }
-}
-
-kapt {
-    useBuildCache = true
 }
 
 detekt {

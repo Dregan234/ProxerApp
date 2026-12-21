@@ -93,7 +93,8 @@ private data class HomeCardItem(
 private data class HomeRowSpec(
     val key: String,
     val title: String,
-    val items: List<HomeCardItem>
+    val items: List<HomeCardItem>,
+    val showSkeleton: Boolean = false
 )
 
 @Composable
@@ -110,6 +111,8 @@ fun HomeScreen(
     val continueWatching by viewModel.continueWatching.collectAsState()
     val bookmarks by viewModel.bookmarks.collectAsState()
     val bookmarksLoading by viewModel.bookmarksLoading.collectAsState()
+    val bookmarksError by viewModel.bookmarksError.collectAsState()
+    val loggedIn by viewModel.isLoggedIn.collectAsState()
 
     val listState = rememberLazyListState()
     val focusRequesters = remember { mutableMapOf<String, FocusRequester>() }
@@ -121,10 +124,9 @@ fun HomeScreen(
         viewModel.loadHome()
     }
 
-    val rows = buildList {
-        val continueItems = continueWatching.data.orEmpty()
-            .distinctBy { it.entryId }
-            .map { entry ->
+    val continueItems = continueWatching.data.orEmpty()
+        .distinctBy { it.entryId }
+        .map { entry ->
             HomeCardItem(
                 key = "continue:${entry.entryId}",
                 title = entry.title,
@@ -139,79 +141,71 @@ fun HomeScreen(
                 onClick = { onContinueSelected(entry) }
             )
         }
-        if (continueItems.isNotEmpty()) {
-            add(HomeRowSpec("continue", "Weiter schauen", continueItems))
-        }
-
-        val popularItems = popular.data.orEmpty().distinctBy { it.id }.map { anime ->
-            anime.toHomeCardItem("popular", onAnimeSelected)
-        }
-        if (popularItems.isNotEmpty()) {
-            add(HomeRowSpec("popular", "Beliebt", popularItems))
-        }
-
-        val topItems = topRated.data.orEmpty().distinctBy { it.id }.map { anime ->
-            anime.toHomeCardItem("top", onAnimeSelected)
-        }
-        if (topItems.isNotEmpty()) {
-            add(HomeRowSpec("top", "Top bewertet", topItems))
-        }
-
-        val airingItems = airing.data.orEmpty().distinctBy { it.entryId }.map { entry ->
-            HomeCardItem(
-                key = "airing:${entry.entryId}",
-                title = entry.title,
-                imageUrl = entry.coverUrl,
-                subtitle = "Folge ${entry.episode} · ${entry.weekDay.shortLabel()} ${entry.airTime.formatTime()}",
-                progress = null,
-                badge = "Airing",
-                onClick = {
-                    onAnimeSelected(
-                        TvAnime(
-                            id = entry.entryId,
-                            title = entry.title,
-                            episodeAmount = 0,
-                            rating = entry.rating,
-                            coverUrl = entry.coverUrl,
-                            genres = entry.genres
-                        )
+    val popularItems = popular.data.orEmpty().distinctBy { it.id }.map { anime ->
+        anime.toHomeCardItem("popular", onAnimeSelected)
+    }
+    val topItems = topRated.data.orEmpty().distinctBy { it.id }.map { anime ->
+        anime.toHomeCardItem("top", onAnimeSelected)
+    }
+    val airingItems = airing.data.orEmpty().distinctBy { it.entryId }.map { entry ->
+        HomeCardItem(
+            key = "airing:${entry.entryId}",
+            title = entry.title,
+            imageUrl = entry.coverUrl,
+            subtitle = "Folge ${entry.episode} · ${entry.weekDay.shortLabel()} ${entry.airTime.formatTime()}",
+            progress = null,
+            badge = "Airing",
+            onClick = {
+                onAnimeSelected(
+                    TvAnime(
+                        id = entry.entryId,
+                        title = entry.title,
+                        episodeAmount = 0,
+                        rating = entry.rating,
+                        coverUrl = entry.coverUrl,
+                        genres = entry.genres
                     )
-                }
-            )
-        }
-        if (airingItems.isNotEmpty()) {
-            add(HomeRowSpec("airing", "Aktuell airing", airingItems))
-        }
-
-        val bookmarkItems = bookmarks.distinctBy { it.id }.map { bookmark ->
-            HomeCardItem(
-                key = "bookmarks:${bookmark.id}",
-                title = bookmark.title,
-                imageUrl = bookmark.coverUrl,
-                subtitle = "Folge ${bookmark.episode} · ${bookmark.language.label()}",
-                progress = null,
-                badge = null,
-                onClick = { onBookmarkSelected(bookmark) }
-            )
-        }
-        if (bookmarkItems.isNotEmpty()) {
-            add(HomeRowSpec("bookmarks", "Meine Merkliste", bookmarkItems))
-        }
+                )
+            }
+        )
+    }
+    val bookmarkItems = bookmarks.distinctBy { it.id }.map { bookmark ->
+        HomeCardItem(
+            key = "bookmarks:${bookmark.id}",
+            title = bookmark.title,
+            imageUrl = bookmark.coverUrl,
+            subtitle = "Folge ${bookmark.episode} · ${bookmark.language.label()}",
+            progress = null,
+            badge = null,
+            onClick = { onBookmarkSelected(bookmark) }
+        )
     }
 
-    val pendingSkeletonTitles = buildList {
-        if (popular.data.isNullOrEmpty() && popular.error == null && !popular.isLoaded) add("Beliebt")
-        if (topRated.data.isNullOrEmpty() && topRated.error == null && !topRated.isLoaded) add("Top bewertet")
-        if (airing.data.isNullOrEmpty() && airing.error == null && !airing.isLoaded) add("Aktuell airing")
-    }
+    val continuePending = continueWatching.error == null &&
+        (continueWatching.isLoading || !continueWatching.isLoaded)
+    val popularPending = popular.error == null && (popular.isLoading || !popular.isLoaded)
+    val topPending = topRated.error == null && (topRated.isLoading || !topRated.isLoaded)
+    val airingPending = airing.error == null && (airing.isLoading || !airing.isLoaded)
+    val bookmarksPending = loggedIn && bookmarksError == null && bookmarkItems.isEmpty() && bookmarksLoading
+
+    val slots = listOf(
+        HomeRowSpec("continue", "Weiter schauen", continueItems, continuePending),
+        HomeRowSpec("popular", "Beliebt", popularItems, popularPending),
+        HomeRowSpec("top", "Top bewertet", topItems, topPending),
+        HomeRowSpec("airing", "Aktuell airing", airingItems, airingPending),
+        HomeRowSpec("bookmarks", "Meine Merkliste", bookmarkItems, bookmarksPending)
+    ).filter { it.items.isNotEmpty() || it.showSkeleton }
 
     val sections = listOf(popular, topRated, airing)
-    val anyFinished = sections.any { it.isLoaded || it.error != null }
-    val focusReady = hero.data != null || anyFinished
-    val defaultFocusKey = remember(hero.data, rows) {
+    val mainFinished = sections.any { it.isLoaded || it.error != null }
+    val initialLoading = hero.data == null && !hero.isLoaded && hero.error == null && !mainFinished
+    val mainHasData = hero.data != null || sections.any { !it.data.isNullOrEmpty() }
+    val allFailed = !mainHasData && sections.all { it.error != null }
+    val focusReady = hero.data != null || mainFinished
+    val defaultFocusKey = remember(hero.data, slots) {
         when {
             hero.data != null -> HERO_ACTION_KEY
-            else -> rows.firstOrNull()?.let { row -> row.items.firstOrNull()?.key }
+            else -> slots.firstOrNull { it.items.isNotEmpty() }?.items?.firstOrNull()?.key
         }
     }
 
@@ -230,7 +224,7 @@ fun HomeScreen(
         heroScrollJob.value = null
     }
 
-    val rowKeys = rows.map { it.key }
+    val rowKeys = slots.map { it.key }
     LaunchedEffect(pendingFocusKey, rowKeys) {
         val target = pendingFocusKey ?: return@LaunchedEffect
         if (target == HERO_ACTION_KEY || target == HOME_REFRESH_KEY) return@LaunchedEffect
@@ -242,8 +236,6 @@ fun HomeScreen(
         }
     }
 
-    val anyData = hero.data != null || rows.isNotEmpty()
-    val allFailed = !anyData && sections.all { it.error != null }
     val refreshing = hero.isLoading ||
         popular.isLoading ||
         topRated.isLoading ||
@@ -252,7 +244,7 @@ fun HomeScreen(
         bookmarksLoading
 
     when {
-        !anyData && !anyFinished -> HomeLoadingSkeleton()
+        initialLoading -> HomeLoadingSkeleton()
         allFailed -> TvErrorState(
             message = popular.error ?: topRated.error ?: airing.error.orEmpty(),
             onRetry = { viewModel.loadHome(force = true) }
@@ -283,20 +275,21 @@ fun HomeScreen(
                         onDetailsBlurred = { cancelHeroScroll() }
                     )
                 }
-                items(rows, key = { it.key }) { row ->
-                    HomeRowSection(
-                        row = row,
-                        focusRequesters = focusRequesters,
-                        pendingFocusKey = pendingFocusKey,
-                        onFocusRequestHandled = { pendingFocusKey = null },
-                        onFocused = {
-                            focusedKey = it
-                            cancelHeroScroll()
-                        }
-                    )
-                }
-                items(pendingSkeletonTitles, key = { "skeleton:$it" }) { title ->
-                    HomeSkeletonRow(title = title)
+                items(slots, key = { it.key }) { row ->
+                    if (row.items.isNotEmpty()) {
+                        HomeRowSection(
+                            row = row,
+                            focusRequesters = focusRequesters,
+                            pendingFocusKey = pendingFocusKey,
+                            onFocusRequestHandled = { pendingFocusKey = null },
+                            onFocused = {
+                                focusedKey = it
+                                cancelHeroScroll()
+                            }
+                        )
+                    } else {
+                        HomeSkeletonRow(title = row.title)
+                    }
                 }
             }
 

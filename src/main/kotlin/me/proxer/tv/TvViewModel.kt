@@ -3,6 +3,7 @@ package me.proxer.tv
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import io.reactivex.Completable
+import io.reactivex.Flowable
 import io.reactivex.android.schedulers.AndroidSchedulers
 import io.reactivex.disposables.CompositeDisposable
 import io.reactivex.schedulers.Schedulers
@@ -52,6 +53,7 @@ class TvViewModel(
     private var heroEntryId: String? = null
     private var historyCache: List<TvContinueEntry>? = null
     private var lastProgressWrite = 0L
+    private val historyInfoRequested = mutableSetOf<String>()
 
     private val _searchResults = MutableStateFlow<List<TvAnime>>(emptyList())
     val searchResults: StateFlow<List<TvAnime>> = _searchResults.asStateFlow()
@@ -356,14 +358,78 @@ class TvViewModel(
     }
 
     private fun applyContinueWatching(history: List<TvContinueEntry>, error: String?) {
-        val local = storage.getLocalWatchProgress().map { progress ->
-            progress.toTvContinueEntry(ProxerUrls.entryImage(progress.entryId).toString())
-        }
+        val local = storage.getLocalWatchProgress()
+            .map { progress -> progress.toTvContinueEntry(ProxerUrls.entryImage(progress.entryId).toString()) }
+            .filterNot { isEntryFinished(it.entryId, it.episode) }
+
+        val merged = mergeContinueWatching(local, history)
+            .filterNot { isEntryFinished(it.entryId, it.episode) }
 
         _continueWatching.value = TvSectionState(
             isLoaded = true,
-            data = mergeContinueWatching(local, history),
+            data = merged,
             error = error
+        )
+
+        enrichHistoryEpisodeAmounts(merged.filter { !it.isLocal })
+    }
+
+    private fun isEntryFinished(entryId: String, episode: Int): Boolean {
+        if (entryId in storage.getCompletedEntries()) return true
+
+        val total = knownAnime[entryId]?.episodeAmount?.takeIf { it > 0 }
+            ?: storage.getEpisodeAmount(entryId)?.takeIf { it > 0 }
+            ?: return false
+
+        return episode >= total
+    }
+
+    private fun enrichHistoryEpisodeAmounts(entries: List<TvContinueEntry>) {
+        val unknownIds = entries
+            .map { it.entryId }
+            .distinct()
+            .filter { entryId ->
+                storage.getEpisodeAmount(entryId) == null &&
+                    knownAnime[entryId]?.episodeAmount?.let { it > 0 } != true &&
+                    historyInfoRequested.add(entryId)
+            }
+
+        if (unknownIds.isEmpty()) return
+
+        disposables.add(
+            Flowable.fromIterable(unknownIds)
+                .flatMap(
+                    { entryId ->
+                        repository.info(entryId)
+                            .subscribeOn(Schedulers.io())
+                            .map { entryId to it.episodeAmount }
+                            .onErrorReturnItem(entryId to 0)
+                            .toFlowable()
+                    },
+                    4
+                )
+                .toList()
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(
+                    { results ->
+                        results.forEach { (entryId, episodeAmount) ->
+                            storage.putEpisodeAmount(entryId, episodeAmount)
+                            if (episodeAmount > 0) {
+                                val existing = knownAnime[entryId]
+                                val updated = existing?.copy(episodeAmount = episodeAmount) ?: TvAnime(
+                                    id = entryId,
+                                    title = "",
+                                    episodeAmount = episodeAmount,
+                                    rating = 0f,
+                                    coverUrl = ProxerUrls.entryImage(entryId).toString()
+                                )
+                                knownAnime[entryId] = updated
+                            }
+                        }
+                        applyContinueWatching(historyCache.orEmpty(), _continueWatching.value.error)
+                    },
+                    { }
+                )
         )
     }
 
@@ -552,13 +618,15 @@ class TvViewModel(
     }
 
     fun rememberBookmark(bookmark: TvBookmark) {
-        knownAnime[bookmark.entryId] = TvAnime(
-            bookmark.entryId,
-            bookmark.title,
-            bookmark.episode,
-            0f,
-            bookmark.coverUrl
-        )
+        if (knownAnime[bookmark.entryId] == null) {
+            knownAnime[bookmark.entryId] = TvAnime(
+                bookmark.entryId,
+                bookmark.title,
+                0,
+                0f,
+                bookmark.coverUrl
+            )
+        }
     }
 
     fun animeFor(id: String): TvAnime? = knownAnime[id]
@@ -580,17 +648,17 @@ class TvViewModel(
                 .doFinally { _bookmarksLoading.value = false }
                 .subscribe(
                     { bookmarks ->
-                        knownAnime.putAll(
-                            bookmarks.associate { bookmark ->
-                                bookmark.entryId to TvAnime(
+                        bookmarks.forEach { bookmark ->
+                            if (knownAnime[bookmark.entryId] == null) {
+                                knownAnime[bookmark.entryId] = TvAnime(
                                     bookmark.entryId,
                                     bookmark.title,
-                                    bookmark.episode,
+                                    0,
                                     0f,
                                     bookmark.coverUrl
                                 )
                             }
-                        )
+                        }
                         _bookmarks.value = bookmarks
                     },
                     { _bookmarksError.value = it.message ?: "Die Merkliste konnte nicht geladen werden." }
@@ -607,9 +675,17 @@ class TvViewModel(
 
     fun handleEpisodeCompleted(entryId: String, episode: Int, language: AnimeLanguage) {
         advanceBookmarkIfNeeded(entryId, episode + 1, language)
-        clearLocalProgress(entryId, episode, language)
 
-        if (isLastEpisode(entryId, episode) && pendingFinish.add(entryId)) {
+        val lastEpisode = isLastEpisode(entryId, episode)
+        if (lastEpisode) {
+            storage.removeLocalWatchProgressForEntry(entryId)
+            storage.addCompletedEntry(entryId)
+            applyContinueWatching(historyCache.orEmpty(), _continueWatching.value.error)
+        } else {
+            clearLocalProgress(entryId, episode, language)
+        }
+
+        if (lastEpisode && pendingFinish.add(entryId)) {
             disposables.add(
                 repository.markAsFinished(entryId)
                     .subscribeOn(Schedulers.io())
@@ -739,6 +815,7 @@ class TvViewModel(
             ?: knownAnime[entryId]?.title
             ?: "Anime"
 
+        storage.removeCompletedEntry(entryId)
         storage.putLocalWatchProgress(
             LocalWatchProgress(
                 entryId = entryId,

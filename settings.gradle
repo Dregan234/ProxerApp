@@ -4,7 +4,8 @@ pluginManagement { scriptHandler ->
 
     plugins {
         id "org.jetbrains.kotlin.android" version "${kotlinVersion}"
-        id "org.jetbrains.kotlin.kapt" version "${kotlinVersion}"
+        id "org.jetbrains.kotlin.plugin.compose" version "${kotlinVersion}"
+        id "com.google.devtools.ksp" version "${kspVersion}"
 
         id "com.github.ben-manes.versions" version "${versionsPluginVersion}"
         id "io.gitlab.arturbosch.detekt" version "${detektPluginVersion}"

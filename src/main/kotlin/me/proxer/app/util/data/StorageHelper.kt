@@ -43,6 +43,8 @@ class StorageHelper(
         const val MAX_LOCAL_WATCH_PROGRESS = 40
         const val RECENT_SEARCHES = "recent_searches"
         const val MAX_RECENT_SEARCHES = 8
+        const val COMPLETED_ENTRIES = "completed_entries"
+        const val EPISODE_AMOUNT_PREFIX = "episode_amount_"
 
         private const val DEFAULT_CHAT_INTERVAL = 10_000L
         private const val MAX_CHAT_INTERVAL = 850_000L
@@ -227,6 +229,38 @@ class StorageHelper(
         sharedPreferences.edit {
             putString(LOCAL_WATCH_PROGRESS, watchProgressAdapter.toJson(updated))
         }
+    }
+
+    fun removeLocalWatchProgressForEntry(entryId: String) {
+        val updated = getLocalWatchProgress().filterNot { it.entryId == entryId }
+
+        sharedPreferences.edit {
+            putString(LOCAL_WATCH_PROGRESS, watchProgressAdapter.toJson(updated))
+        }
+    }
+
+    fun getCompletedEntries(): Set<String> =
+        sharedPreferences.getStringSet(COMPLETED_ENTRIES, emptySet())?.toSet().orEmpty()
+
+    fun addCompletedEntry(entryId: String) {
+        val current = getCompletedEntries().toMutableSet()
+        if (current.add(entryId)) {
+            sharedPreferences.edit { putStringSet(COMPLETED_ENTRIES, current) }
+        }
+    }
+
+    fun removeCompletedEntry(entryId: String) {
+        val current = getCompletedEntries().toMutableSet()
+        if (current.remove(entryId)) {
+            sharedPreferences.edit { putStringSet(COMPLETED_ENTRIES, current) }
+        }
+    }
+
+    fun getEpisodeAmount(entryId: String): Int? =
+        sharedPreferences.getInt("$EPISODE_AMOUNT_PREFIX$entryId", -1).let { if (it < 0) null else it }
+
+    fun putEpisodeAmount(entryId: String, amount: Int) {
+        sharedPreferences.edit { putInt("$EPISODE_AMOUNT_PREFIX$entryId", amount) }
     }
 
     fun getRecentSearches(): List<String> {
