@@ -8,7 +8,8 @@ object StreamResolverFactory {
     private val resolvers = arrayOf(
         MessageStreamResolver,
         ProxerStreamResolver,
-        ProxerStreamCFResolver
+        ProxerStreamCFResolver,
+        ProxerStreamAiringResolver
     )
 
     fun resolverFor(name: String) = resolvers.find { it.supports(name) }

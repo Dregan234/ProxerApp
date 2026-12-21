@@ -27,6 +27,7 @@ import me.proxer.library.LoginTokenManager
 import me.proxer.library.ProxerApi
 import me.proxer.tv.aniskip.AniListApi
 import me.proxer.tv.aniskip.AniSkipApi
+import me.proxer.tv.update.UpdateRepository
 import okhttp3.Cache
 import okhttp3.ConnectionSpec
 import okhttp3.OkHttpClient
@@ -156,6 +157,7 @@ private val applicationModules = module {
 
     single { AniListApi(get(), get()) }
     single { AniSkipApi(get(), get()) }
+    single { UpdateRepository(androidContext(), get(), get()) }
 
     single { Validators(get(), get()) }
 

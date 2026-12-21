@@ -3,17 +3,20 @@ package me.proxer.tv
 import io.reactivex.Flowable
 import io.reactivex.Maybe
 import io.reactivex.Single
+import me.proxer.app.anime.resolver.ProxerStreamAiringResolver
 import me.proxer.app.anime.resolver.StreamResolutionResult
 import me.proxer.app.anime.resolver.StreamResolverFactory
 import me.proxer.app.util.extension.buildSingle
 import me.proxer.app.util.extension.toAnimeLanguage
-import me.proxer.app.util.extension.toAnimeStream
+import me.proxer.app.util.extension.toInstantBP
 import me.proxer.library.ProxerApi
 import me.proxer.library.enums.AnimeLanguage
 import me.proxer.library.enums.Category
 import me.proxer.library.enums.MediaLanguage
+import me.proxer.library.enums.MediaListSortCriteria
 import me.proxer.library.enums.MediaSearchSortCriteria
 import me.proxer.library.enums.MediaType
+import me.proxer.library.enums.SortType
 import me.proxer.library.util.ProxerUrls
 import me.proxer.tv.aniskip.AniListApi
 import me.proxer.tv.aniskip.AniSkipApi
@@ -22,6 +25,7 @@ import me.proxer.tv.aniskip.RelationRuleRange
 import me.proxer.tv.aniskip.SkipTime
 import me.proxer.tv.aniskip.TitleCandidate
 import me.proxer.tv.aniskip.TitleMatcher
+import org.threeten.bp.Instant
 import java.util.concurrent.TimeUnit
 
 class TvRepository(
@@ -43,10 +47,115 @@ class TvRepository(
                     id = entry.id,
                     title = entry.name,
                     episodeAmount = entry.episodeAmount,
-                    rating = entry.rating.toFloat(),
-                    coverUrl = ProxerUrls.entryImage(entry.id).toString()
+                    rating = entry.rating,
+                    coverUrl = ProxerUrls.entryImage(entry.id).toString(),
+                    state = entry.state
                 )
             }
+        }
+
+    fun popularAnime(): Single<List<TvAnime>> = animeList(MediaListSortCriteria.CLICKS)
+
+    fun topRatedAnime(): Single<List<TvAnime>> = animeList(MediaListSortCriteria.RATING)
+
+    private fun animeList(sort: MediaListSortCriteria): Single<List<TvAnime>> = api.list.mediaList()
+        .category(Category.ANIME)
+        .includeHentai(false)
+        .sort(sort)
+        .sortType(SortType.DESCENDING)
+        .page(0)
+        .limit(HOME_LIST_LIMIT)
+        .buildSingle()
+        .map { entries ->
+            entries.map { entry ->
+                TvAnime(
+                    id = entry.id,
+                    title = entry.name,
+                    episodeAmount = entry.episodeAmount,
+                    rating = entry.rating,
+                    coverUrl = ProxerUrls.entryImage(entry.id).toString(),
+                    state = entry.state,
+                    genres = entry.genres.toList()
+                )
+            }
+        }
+
+    fun airing(): Single<List<TvAiringEntry>> = api.media.calendar()
+        .buildSingle()
+        .map { entries ->
+            val mapped = entries.map { entry ->
+                TvAiringEntry(
+                    entryId = entry.entryId,
+                    title = entry.name,
+                    episode = entry.episode,
+                    episodeTitle = entry.episodeTitle,
+                    airTime = entry.date.toInstantBP(),
+                    uploadTime = entry.uploadDate.toInstantBP(),
+                    weekDay = entry.weekDay,
+                    genres = entry.genres.toList(),
+                    rating = entry.rating,
+                    coverUrl = ProxerUrls.entryImage(entry.entryId).toString()
+                )
+            }
+
+            selectUpcomingAiring(mapped, Instant.now())
+        }
+
+    fun relations(entryId: String): Single<List<TvRelatedAnime>> = api.info
+        .relations(entryId)
+        .includeHentai(false)
+        .buildSingle()
+        .map { relations ->
+            relations
+                .filter { it.category == Category.ANIME }
+                .map { relation ->
+                    TvRelatedAnime(
+                        id = relation.id,
+                        title = relation.name,
+                        coverUrl = ProxerUrls.entryImage(relation.id).toString(),
+                        episodeAmount = relation.episodeAmount,
+                        rating = relation.rating
+                    )
+                }
+        }
+
+    fun recommendations(entryId: String): Single<List<TvRelatedAnime>> = api.info
+        .recommendations(entryId)
+        .buildSingle()
+        .map { recommendations ->
+            recommendations
+                .filter { it.category == Category.ANIME }
+                .map { recommendation ->
+                    TvRelatedAnime(
+                        id = recommendation.id,
+                        title = recommendation.name,
+                        coverUrl = ProxerUrls.entryImage(recommendation.id).toString(),
+                        episodeAmount = recommendation.episodeAmount,
+                        rating = recommendation.rating
+                    )
+                }
+        }
+
+    fun history(): Single<List<TvContinueEntry>> = api.ucp.history()
+        .page(0)
+        .limit(HISTORY_LIMIT)
+        .buildSingle()
+        .map { entries ->
+            entries
+                .filter { it.category == Category.ANIME }
+                .map { entry ->
+                    TvContinueEntry(
+                        entryId = entry.entryId,
+                        title = entry.name,
+                        coverUrl = ProxerUrls.entryImage(entry.entryId).toString(),
+                        episode = entry.episode,
+                        language = null,
+                        positionMs = 0L,
+                        fraction = null,
+                        updatedAt = entry.date.toInstantBP().toEpochMilli(),
+                        isLocal = false
+                    )
+                }
         }
 
     fun bookmarks(page: Int): Single<List<TvBookmark>> = api.ucp.bookmarks()
@@ -85,11 +194,26 @@ class TvRepository(
         .map { streams ->
             streams
                 .map { stream ->
-                    stream.toAnimeStream(StreamResolverFactory.resolverFor(stream.hosterName) != null)
+                    // The API returns the airing hoster as type "ps-test" with the generic display name
+                    // "Nachricht". Identify it by its hoster type so the original app's plain-text/fallback
+                    // handling is replaced by the real Proxer-Stream Airing resolver.
+                    val isAiring = stream.hoster.equals(
+                        ProxerStreamAiringResolver.AIRING_HOSTER_TYPE,
+                        ignoreCase = true
+                    ) || stream.hosterName.equals(AIRING_HOSTER_NAME, ignoreCase = true)
+                    val displayName = if (isAiring) AIRING_HOSTER_NAME else stream.hosterName
+                    val resolver = StreamResolverFactory.resolverFor(displayName)
+                    Triple(stream, displayName, resolver)
                 }
-                .filter { stream -> StreamResolverFactory.resolverFor(stream.hosterName)?.ignore != true }
-                .map { stream ->
-                    TvSource(stream.id, stream.hosterName, stream.isOfficial, stream.isSupported)
+                .filter { (_, _, resolver) -> resolver != null && !resolver.ignore }
+                .map { (stream, displayName, resolver) ->
+                    TvSource(
+                        id = stream.id,
+                        hosterName = displayName,
+                        isOfficial = stream.isOfficial,
+                        isSupported = resolver != null,
+                        isAiring = displayName.equals(AIRING_HOSTER_NAME, ignoreCase = true)
+                    )
                 }
         }
 
@@ -117,10 +241,16 @@ class TvRepository(
             TvInfo(
                 title = entry.name,
                 description = entry.description,
-                state = entry.state.toString(),
+                state = entry.state,
                 rating = entry.rating,
                 genres = entry.genres.map { it.name },
-                episodeAmount = entry.episodeAmount
+                episodeAmount = entry.episodeAmount,
+                synonyms = entry.synonyms
+                    .map { it.name }
+                    .distinct()
+                    .filterNot { it.equals(entry.name, ignoreCase = true) },
+                year = entry.seasons.firstOrNull()?.year,
+                languages = entry.languages.toList()
             )
         }
 
@@ -179,5 +309,7 @@ class TvRepository(
 
     companion object {
         const val PAGE_SIZE = 30
+        const val HOME_LIST_LIMIT = 30
+        const val HISTORY_LIMIT = 30
     }
 }

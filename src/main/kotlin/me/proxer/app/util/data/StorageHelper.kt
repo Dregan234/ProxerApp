@@ -3,7 +3,10 @@ package me.proxer.app.util.data
 import android.content.SharedPreferences
 import androidx.core.content.edit
 import com.f2prateek.rx.preferences2.RxSharedPreferences
+import com.squareup.moshi.Json
+import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
 import io.reactivex.Observable
 import io.reactivex.android.schedulers.AndroidSchedulers
 import me.proxer.app.auth.LocalUser
@@ -36,6 +39,8 @@ class StorageHelper(
         const val COMMENT_DRAFT_PREFIX = "comment_draft_"
         const val LAST_MANGA_PAGE_PREFIX = "last_manga_page_"
         const val LAST_ANIME_POSITION_PREFIX = "last_anime_time_"
+        const val LOCAL_WATCH_PROGRESS = "local_watch_progress"
+        const val MAX_LOCAL_WATCH_PROGRESS = 40
 
         private const val DEFAULT_CHAT_INTERVAL = 10_000L
         private const val MAX_CHAT_INTERVAL = 850_000L
@@ -188,4 +193,60 @@ class StorageHelper(
         return sharedPreferences.getLong("${LAST_ANIME_POSITION_PREFIX}_${id}_${episode}_$language", -1)
             .let { if (it == -1L) null else it }
     }
+
+    fun getLocalWatchProgress(): List<LocalWatchProgress> {
+        val json = sharedPreferences.getString(LOCAL_WATCH_PROGRESS, null) ?: return emptyList()
+
+        return runCatching { watchProgressAdapter.fromJson(json) }.getOrNull().orEmpty()
+    }
+
+    fun putLocalWatchProgress(progress: LocalWatchProgress) {
+        val current = getLocalWatchProgress()
+            .filterNot {
+                it.entryId == progress.entryId &&
+                    it.episode == progress.episode &&
+                    it.language == progress.language
+            }
+        val updated = (current + progress)
+            .sortedByDescending { it.updatedAt }
+            .take(MAX_LOCAL_WATCH_PROGRESS)
+
+        sharedPreferences.edit {
+            putString(LOCAL_WATCH_PROGRESS, watchProgressAdapter.toJson(updated))
+        }
+    }
+
+    fun removeLocalWatchProgress(entryId: String, episode: Int, language: AnimeLanguage) {
+        val updated = getLocalWatchProgress()
+            .filterNot {
+                it.entryId == entryId && it.episode == episode && it.language == language.name
+            }
+
+        sharedPreferences.edit {
+            putString(LOCAL_WATCH_PROGRESS, watchProgressAdapter.toJson(updated))
+        }
+    }
+
+    private val watchProgressAdapter by lazy {
+        val type = Types.newParameterizedType(List::class.java, LocalWatchProgress::class.java)
+        moshi.adapter<List<LocalWatchProgress>>(type)
+    }
+}
+
+@JsonClass(generateAdapter = true)
+data class LocalWatchProgress(
+    @Json(name = "entryId") val entryId: String,
+    @Json(name = "title") val title: String,
+    @Json(name = "episode") val episode: Int,
+    @Json(name = "language") val language: String,
+    @Json(name = "positionMs") val positionMs: Long,
+    @Json(name = "durationMs") val durationMs: Long,
+    @Json(name = "updatedAt") val updatedAt: Long
+) {
+    val fraction: Float?
+        get() = if (durationMs > 0L) {
+            (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+        } else {
+            null
+        }
 }

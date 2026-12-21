@@ -1,0 +1,787 @@
+@file:Suppress("FunctionNaming")
+
+package me.proxer.tv.ui.screens
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.SurfaceView
+import android.view.WindowManager
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.tv.material3.Border
+import androidx.tv.material3.Card
+import androidx.tv.material3.CardDefaults
+import androidx.tv.material3.Glow
+import androidx.tv.material3.Icon
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Surface
+import androidx.tv.material3.SurfaceDefaults
+import androidx.tv.material3.Text
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import me.proxer.app.anime.resolver.StreamResolutionResult
+import me.proxer.app.util.data.StorageHelper
+import me.proxer.library.enums.AnimeLanguage
+import me.proxer.tv.TvSource
+import me.proxer.tv.TvViewModel
+import me.proxer.tv.aniskip.SkipTime
+import me.proxer.tv.ui.components.TvCardShape
+import me.proxer.tv.ui.components.TvChoiceDialog
+import me.proxer.tv.ui.components.TvEmptyState
+import me.proxer.tv.ui.components.TvErrorState
+import me.proxer.tv.ui.components.TvLoadingState
+import me.proxer.tv.ui.components.TvOutlinedButton
+import me.proxer.tv.ui.components.TvPrimaryButton
+import me.proxer.tv.ui.label
+import me.proxer.tv.ui.theme.ProxerOrange
+import kotlin.math.roundToInt
+
+private const val NEXT_EPISODE_THRESHOLD = 0.9f
+
+@Composable
+fun WatchScreen(
+    entryId: String,
+    episode: Int,
+    language: AnimeLanguage,
+    viewModel: TvViewModel
+) {
+    val sources by viewModel.sources.collectAsState()
+    val resolution by viewModel.resolution.collectAsState()
+    val skipTimes by viewModel.skipTimes.collectAsState()
+    val loading by viewModel.isLoading.collectAsState()
+    val error by viewModel.error.collectAsState()
+    val anime = viewModel.animeFor(entryId)
+
+    LaunchedEffect(entryId, episode, language) {
+        viewModel.loadSources(entryId, episode, language)
+    }
+
+    when (val result = resolution) {
+        is StreamResolutionResult.Video -> {
+            Media3VideoPlayer(
+                video = result,
+                entryId = entryId,
+                episode = episode,
+                language = language,
+                storage = viewModel.storage,
+                skipTimes = skipTimes,
+                onLoadSkipTimes = { length -> viewModel.loadSkipTimes(entryId, episode, length) },
+                onProgress = { positionMs, durationMs ->
+                    viewModel.recordPlaybackProgress(entryId, episode, language, positionMs, durationMs)
+                    viewModel.advanceBookmarkIfNeeded(entryId, episode, language)
+                },
+                onCompleted = { viewModel.handleEpisodeCompleted(entryId, episode, language) }
+            )
+        }
+        is StreamResolutionResult.App -> {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            var unavailable by remember(result.uri) { mutableStateOf(false) }
+            LaunchedEffect(result.uri) {
+                unavailable = runCatching {
+                    context.startActivity(
+                        android.content.Intent(android.content.Intent.ACTION_VIEW, result.uri)
+                    )
+                }.isFailure
+            }
+            WatchMessageScreen(
+                title = anime?.title,
+                episode = episode,
+                message = if (unavailable) {
+                    "Die benötigte TV-App ist nicht installiert."
+                } else {
+                    "Die externe TV-App wurde geöffnet."
+                },
+                onBackToSources = { viewModel.clearResolution() }
+            )
+        }
+        is StreamResolutionResult.Link -> WatchMessageScreen(
+            title = anime?.title,
+            episode = episode,
+            message = "Diese Quelle kann auf dem TV nicht geöffnet werden.",
+            onBackToSources = { viewModel.clearResolution() }
+        )
+        is StreamResolutionResult.Message -> WatchMessageScreen(
+            title = anime?.title,
+            episode = episode,
+            message = result.message.toString(),
+            onBackToSources = { viewModel.clearResolution() }
+        )
+        null -> SourceSelectionScreen(
+            title = anime?.title ?: "Anime",
+            episode = episode,
+            language = language,
+            sources = sources,
+            loading = loading,
+            error = error,
+            onSourceClick = { source -> viewModel.resolve(source) },
+            onRetry = { viewModel.loadSources(entryId, episode, language) }
+        )
+    }
+}
+
+@Composable
+private fun SourceSelectionScreen(
+    title: String,
+    episode: Int,
+    language: AnimeLanguage,
+    sources: List<TvSource>,
+    loading: Boolean,
+    error: String?,
+    onSourceClick: (TvSource) -> Unit,
+    onRetry: () -> Unit
+) {
+    val firstRequester = remember { FocusRequester() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .padding(horizontal = 40.dp, vertical = 28.dp)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(4.dp))
+        Text("Quelle auswählen", style = MaterialTheme.typography.headlineLarge)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "Folge $episode · ${language.label()}",
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(20.dp))
+
+        when {
+            loading -> TvLoadingState(message = "Quellen werden geladen …")
+            error != null && sources.isEmpty() -> TvErrorState(message = error, onRetry = onRetry)
+            sources.isEmpty() -> TvEmptyState("Keine Quellen für diese Folge verfügbar.")
+            else -> {
+                if (error != null) {
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(bottom = 10.dp)
+                    )
+                }
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    itemsIndexed(sources, key = { index, source -> "${source.id}-$index" }) { index, source ->
+                        LaunchedEffect(Unit) {
+                            if (index == 0) {
+                                delay(120)
+                                runCatching { firstRequester.requestFocus() }
+                            }
+                        }
+
+                        SourceRow(
+                            source = source,
+                            modifier = if (index == 0) Modifier.focusRequester(firstRequester) else Modifier,
+                            onClick = { onSourceClick(source) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SourceRow(
+    source: TvSource,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Card(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth(),
+        shape = CardDefaults.shape(shape = TvCardShape),
+        colors = CardDefaults.colors(
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+            focusedContentColor = MaterialTheme.colorScheme.onSurface
+        ),
+        scale = CardDefaults.scale(scale = 1f, focusedScale = 1.02f),
+        border = CardDefaults.border(
+            border = Border(BorderStroke(1.dp, MaterialTheme.colorScheme.borderVariant), shape = TvCardShape),
+            focusedBorder = Border(BorderStroke(3.dp, MaterialTheme.colorScheme.primary), shape = TvCardShape)
+        ),
+        glow = CardDefaults.glow(
+            focusedGlow = Glow(MaterialTheme.colorScheme.primary.copy(alpha = 0.3f), 8.dp)
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Default.PlayArrow,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(24.dp)
+            )
+            Spacer(Modifier.width(14.dp))
+            Text(
+                text = source.hosterName,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            if (source.isAiring) {
+                BadgePill(text = "Airing", highlighted = true)
+                Spacer(Modifier.width(8.dp))
+            }
+            if (source.isOfficial) {
+                BadgePill(text = "Offiziell", highlighted = false)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BadgePill(text: String, highlighted: Boolean) {
+    val containerColor = if (highlighted) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant
+    }
+    val contentColor = if (highlighted) {
+        MaterialTheme.colorScheme.onPrimary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        colors = SurfaceDefaults.colors(containerColor = containerColor, contentColor = contentColor)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+    }
+}
+
+@Composable
+private fun WatchMessageScreen(
+    title: String?,
+    episode: Int,
+    message: String,
+    onBackToSources: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .padding(48.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = title ?: "Anime",
+            style = MaterialTheme.typography.headlineMedium,
+            color = Color.White
+        )
+        Spacer(Modifier.height(6.dp))
+        Text("Folge $episode", style = MaterialTheme.typography.bodyLarge, color = Color.LightGray)
+        Spacer(Modifier.height(20.dp))
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyLarge,
+            color = Color.LightGray
+        )
+        Spacer(Modifier.height(24.dp))
+        TvOutlinedButton(text = "Andere Quelle wählen", onClick = onBackToSources)
+    }
+}
+
+@Composable
+@androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
+private fun Media3VideoPlayer(
+    video: StreamResolutionResult.Video,
+    entryId: String,
+    episode: Int,
+    language: AnimeLanguage,
+    storage: StorageHelper,
+    skipTimes: List<SkipTime>,
+    onLoadSkipTimes: (Int) -> Unit,
+    onProgress: (Long, Long) -> Unit,
+    onCompleted: () -> Unit
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val savedPosition = remember(video.url.toString(), entryId, episode, language) {
+        storage.getLastAnimePosition(entryId, episode, language) ?: 0L
+    }
+    var resumeDecision by rememberSaveable(video.url.toString(), entryId, episode, language.name) {
+        mutableStateOf<Boolean?>(if (savedPosition > 30_000L) null else true)
+    }
+    val playerFocusRequester = remember { FocusRequester() }
+    val skipButtonFocusRequester = remember { FocusRequester() }
+    var feedbackIcon by remember { mutableStateOf<ImageVector?>(null) }
+    var feedbackText by remember { mutableStateOf<String?>(null) }
+    var feedbackGeneration by remember { mutableIntStateOf(0) }
+    var controlsVisible by remember { mutableStateOf(false) }
+    var controlsHiddenTick by remember { mutableIntStateOf(0) }
+    var skipButtonFocused by remember { mutableStateOf(false) }
+    var position by remember { mutableLongStateOf(0L) }
+    var duration by remember { mutableLongStateOf(0L) }
+    var advancedToNext by remember { mutableStateOf(false) }
+    var skipTimesRequested by remember(video.url.toString(), entryId, episode) { mutableStateOf(false) }
+    var videoAspectRatio by remember(video.url.toString()) { mutableFloatStateOf(0f) }
+    val activeSkipTime = skipTimes.firstOrNull { time ->
+        position >= time.startTimeMs && position < time.endTimeMs
+    }
+    val activity = remember(context) {
+        var current: Context = context
+        while (current is ContextWrapper && current !is Activity) {
+            current = current.baseContext
+        }
+        current as? Activity
+    }
+    val player = remember(video.url.toString(), resumeDecision) {
+        val dataSourceFactory = DefaultHttpDataSource.Factory().apply {
+            video.referer?.let { setDefaultRequestProperties(mapOf("Referer" to it)) }
+        }
+        ExoPlayer.Builder(context)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .build()
+            .apply {
+                setMediaItem(MediaItem.fromUri(video.url.toString()))
+                prepare()
+                seekTo(if (resumeDecision == false) 0L else savedPosition)
+                playWhenReady = resumeDecision != null
+            }
+    }
+
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) {
+                    storage.putLastAnimePosition(entryId, episode, language, 0L)
+                    onCompleted()
+                }
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                val width = videoSize.width.toFloat()
+                val height = videoSize.height.toFloat()
+                if (width <= 0f || height <= 0f) return
+                val pixelRatio = videoSize.pixelWidthHeightRatio.takeIf { it > 0f } ?: 1f
+                videoAspectRatio = if (videoSize.unappliedRotationDegrees == 90 ||
+                    videoSize.unappliedRotationDegrees == 270
+                ) {
+                    (height * pixelRatio) / width
+                } else {
+                    (width * pixelRatio) / height
+                }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                val window = activity?.window ?: return
+                if (isPlaying) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+        }
+        if (player.isPlaying) {
+            activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        player.addListener(listener)
+        onDispose {
+            val lastPosition = player.currentPosition
+            val lastDuration = player.duration
+            if (lastPosition > 0L && lastDuration > 0L) {
+                if (lastPosition < lastDuration * 0.95) {
+                    storage.putLastAnimePosition(entryId, episode, language, lastPosition)
+                }
+                onProgress(lastPosition, lastDuration)
+            }
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            player.removeListener(listener)
+            player.release()
+        }
+    }
+
+    LaunchedEffect(player) {
+        while (isActive) {
+            delay(1_000)
+            position = player.currentPosition
+            duration = player.duration
+            if (!skipTimesRequested) {
+                skipTimesRequested = true
+                onLoadSkipTimes((duration / 1_000.0).roundToInt())
+            }
+            if (player.currentPosition >= 30_000L) onProgress(player.currentPosition, player.duration)
+            if (duration > 0L && position >= duration * NEXT_EPISODE_THRESHOLD && !advancedToNext) {
+                advancedToNext = true
+                onCompleted()
+            }
+        }
+    }
+
+    LaunchedEffect(controlsHiddenTick) {
+        if (controlsVisible) {
+            delay(3_000)
+            controlsVisible = false
+        }
+    }
+
+    LaunchedEffect(resumeDecision) {
+        if (resumeDecision != null) {
+            delay(100)
+            runCatching { playerFocusRequester.requestFocus() }
+        }
+    }
+
+    LaunchedEffect(activeSkipTime?.startTimeMs, activeSkipTime?.endTimeMs) {
+        if (activeSkipTime == null && skipButtonFocused) {
+            skipButtonFocused = false
+            runCatching { playerFocusRequester.requestFocus() }
+        }
+    }
+
+    LaunchedEffect(feedbackGeneration) {
+        if (feedbackGeneration > 0) {
+            delay(800)
+            feedbackIcon = null
+            feedbackText = null
+        }
+    }
+
+    fun showFeedback(icon: ImageVector? = null, text: String? = null) {
+        feedbackIcon = icon
+        feedbackText = text
+        feedbackGeneration++
+    }
+
+    fun showControls() {
+        controlsVisible = true
+        controlsHiddenTick++
+    }
+
+    fun togglePlayback() {
+        player.playWhenReady = !player.playWhenReady
+        showFeedback(icon = if (player.playWhenReady) Icons.Default.PlayArrow else Icons.Default.Pause)
+        showControls()
+    }
+
+    fun seekBy(delta: Long) {
+        val targetDuration = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+        val targetPosition = (player.currentPosition + delta).coerceIn(0L, targetDuration)
+        player.seekTo(targetPosition)
+        showFeedback(text = formatPlaybackPosition(targetPosition))
+        showControls()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .focusRequester(playerFocusRequester)
+            .focusable()
+            .onKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) {
+                    false
+                } else {
+                    when (event.nativeKeyEvent.keyCode) {
+                        android.view.KeyEvent.KEYCODE_DPAD_CENTER,
+                        android.view.KeyEvent.KEYCODE_ENTER,
+                        android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                            togglePlayback()
+                            true
+                        }
+                        android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                            player.playWhenReady = true
+                            showFeedback(icon = Icons.Default.PlayArrow)
+                            showControls()
+                            true
+                        }
+                        android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                            player.playWhenReady = false
+                            showFeedback(icon = Icons.Default.Pause)
+                            showControls()
+                            true
+                        }
+                        android.view.KeyEvent.KEYCODE_DPAD_LEFT,
+                        android.view.KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                            seekBy(-10_000L)
+                            true
+                        }
+                        android.view.KeyEvent.KEYCODE_DPAD_RIGHT,
+                        android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                            seekBy(10_000L)
+                            true
+                        }
+                        android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
+                            if (activeSkipTime != null) {
+                                runCatching { skipButtonFocusRequester.requestFocus() }
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        else -> false
+                    }
+                }
+            }
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            AndroidView(
+                factory = { surfaceView ->
+                    SurfaceView(surfaceView).also { surface -> player.setVideoSurfaceView(surface) }
+                },
+                update = { player.setVideoSurfaceView(it) },
+                modifier = if (videoAspectRatio > 0f) {
+                    Modifier.aspectRatio(videoAspectRatio)
+                } else {
+                    Modifier.fillMaxSize()
+                }
+            )
+        }
+        feedbackIcon?.let { icon ->
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(72.dp)
+                    .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(36.dp))
+                    .padding(18.dp)
+            )
+        }
+        feedbackText?.let { text ->
+            Text(
+                text = text,
+                color = Color.White,
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 40.dp)
+                    .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            )
+        }
+        if (controlsVisible) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                colors = SurfaceDefaults.colors(
+                    containerColor = Color.Black.copy(alpha = 0.68f),
+                    contentColor = Color.White
+                ),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 20.dp)
+            ) {
+                Column {
+                    val progress = if (duration > 0L) {
+                        (position / duration.toFloat()).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .padding(top = 16.dp)
+                            .height(6.dp)
+                            .background(Color.White.copy(alpha = 0.22f), RoundedCornerShape(3.dp))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(progress)
+                                .background(ProxerOrange, RoundedCornerShape(3.dp))
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = formatPlaybackPosition(position),
+                            color = Color.White,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            text = formatPlaybackPosition(duration),
+                            color = Color.White,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            }
+        }
+        activeSkipTime?.let { skipTime ->
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 32.dp, bottom = 82.dp)
+            ) {
+                Text(
+                    text = if (skipButtonFocused) {
+                        "OK: überspringen · ▲: zurück"
+                    } else {
+                        "▼ Auswählen"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White,
+                    modifier = Modifier
+                        .padding(start = 4.dp, bottom = 6.dp)
+                        .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+                TvPrimaryButton(
+                    text = if (skipTime.type == "op") "Intro überspringen" else "Outro überspringen",
+                    onClick = {
+                        player.seekTo(skipTime.endTimeMs)
+                        skipButtonFocused = false
+                        runCatching { playerFocusRequester.requestFocus() }
+                    },
+                    modifier = Modifier
+                        .focusRequester(skipButtonFocusRequester)
+                        .onFocusChanged { skipButtonFocused = it.isFocused }
+                        .onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) {
+                                false
+                            } else {
+                                when (event.nativeKeyEvent.keyCode) {
+                                    android.view.KeyEvent.KEYCODE_DPAD_UP -> {
+                                        skipButtonFocused = false
+                                        runCatching { playerFocusRequester.requestFocus() }
+                                        true
+                                    }
+                                    android.view.KeyEvent.KEYCODE_DPAD_LEFT,
+                                    android.view.KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                                        seekBy(-10_000L)
+                                        true
+                                    }
+                                    android.view.KeyEvent.KEYCODE_DPAD_RIGHT,
+                                    android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                                        seekBy(10_000L)
+                                        true
+                                    }
+                                    android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                                        togglePlayback()
+                                        true
+                                    }
+                                    android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                                        player.playWhenReady = true
+                                        showFeedback(icon = Icons.Default.PlayArrow)
+                                        showControls()
+                                        true
+                                    }
+                                    android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                                        player.playWhenReady = false
+                                        showFeedback(icon = Icons.Default.Pause)
+                                        showControls()
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            }
+                        }
+                )
+            }
+        }
+        if (resumeDecision == null) {
+            TvChoiceDialog(
+                title = "Wiedergabe fortsetzen?",
+                options = listOf("Fortsetzen", "Von vorne"),
+                onSelect = { index ->
+                    resumeDecision = index == 0
+                },
+                onDismiss = { resumeDecision = false }
+            )
+        }
+    }
+}
+
+private fun formatPlaybackPosition(position: Long): String {
+    val totalSeconds = position.coerceAtLeast(0L) / 1_000L
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0L) {
+        "%d:%02d:%02d".format(hours, minutes, seconds)
+    } else {
+        "%02d:%02d".format(minutes, seconds)
+    }
+}

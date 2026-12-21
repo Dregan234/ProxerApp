@@ -9,8 +9,10 @@ import io.reactivex.schedulers.Schedulers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import me.proxer.app.anime.resolver.StreamResolutionResult
 import me.proxer.app.auth.LocalUser
+import me.proxer.app.util.data.LocalWatchProgress
 import me.proxer.app.util.data.StorageHelper
 import me.proxer.app.util.extension.buildSingle
 import me.proxer.app.util.extension.toLocalSettings
@@ -19,6 +21,7 @@ import me.proxer.library.ProxerApi
 import me.proxer.library.ProxerException
 import me.proxer.library.ProxerException.ServerErrorType
 import me.proxer.library.enums.AnimeLanguage
+import me.proxer.library.util.ProxerUrls
 import me.proxer.tv.aniskip.AniListApi
 import me.proxer.tv.aniskip.AniSkipApi
 import me.proxer.tv.aniskip.SkipTime
@@ -28,6 +31,7 @@ import java.util.concurrent.TimeUnit
 private const val MAX_SKIP_TIMES_RETRIES = 1
 private const val SKIP_TIMES_RETRY_DELAY_SECONDS = 3L
 private const val SKIP_TIMES_TAG = "SkipTimes"
+private const val PROGRESS_WRITE_INTERVAL_MS = 5_000L
 
 class TvViewModel(
     private val api: ProxerApi,
@@ -44,12 +48,22 @@ class TvViewModel(
     private var searchPage = 0
     private var activeSearchQuery = ""
     private var canLoadMore = true
+    private var detailEntryId: String? = null
+    private var heroEntryId: String? = null
+    private var historyCache: List<TvContinueEntry>? = null
+    private var lastProgressWrite = 0L
 
     private val _searchResults = MutableStateFlow<List<TvAnime>>(emptyList())
     val searchResults: StateFlow<List<TvAnime>> = _searchResults.asStateFlow()
 
     private val _bookmarks = MutableStateFlow<List<TvBookmark>>(emptyList())
     val bookmarks: StateFlow<List<TvBookmark>> = _bookmarks.asStateFlow()
+
+    private val _bookmarksLoading = MutableStateFlow(false)
+    val bookmarksLoading: StateFlow<Boolean> = _bookmarksLoading.asStateFlow()
+
+    private val _bookmarksError = MutableStateFlow<String?>(null)
+    val bookmarksError: StateFlow<String?> = _bookmarksError.asStateFlow()
 
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
@@ -72,8 +86,41 @@ class TvViewModel(
     private val _episodes = MutableStateFlow<List<TvEpisode>>(emptyList())
     val episodes: StateFlow<List<TvEpisode>> = _episodes.asStateFlow()
 
+    private val _episodesLoading = MutableStateFlow(false)
+    val episodesLoading: StateFlow<Boolean> = _episodesLoading.asStateFlow()
+
+    private val _episodesError = MutableStateFlow<String?>(null)
+    val episodesError: StateFlow<String?> = _episodesError.asStateFlow()
+
     private val _info = MutableStateFlow<TvInfo?>(null)
     val info: StateFlow<TvInfo?> = _info.asStateFlow()
+
+    private val _infoLoading = MutableStateFlow(false)
+    val infoLoading: StateFlow<Boolean> = _infoLoading.asStateFlow()
+
+    private val _infoError = MutableStateFlow<String?>(null)
+    val infoError: StateFlow<String?> = _infoError.asStateFlow()
+
+    private val _relations = MutableStateFlow(TvSectionState<List<TvRelatedAnime>>())
+    val relations: StateFlow<TvSectionState<List<TvRelatedAnime>>> = _relations.asStateFlow()
+
+    private val _recommendations = MutableStateFlow(TvSectionState<List<TvRelatedAnime>>())
+    val recommendations: StateFlow<TvSectionState<List<TvRelatedAnime>>> = _recommendations.asStateFlow()
+
+    private val _homeHero = MutableStateFlow(TvSectionState<HomeHero>())
+    val homeHero: StateFlow<TvSectionState<HomeHero>> = _homeHero.asStateFlow()
+
+    private val _popularAnime = MutableStateFlow(TvSectionState<List<TvAnime>>())
+    val popularAnime: StateFlow<TvSectionState<List<TvAnime>>> = _popularAnime.asStateFlow()
+
+    private val _topRatedAnime = MutableStateFlow(TvSectionState<List<TvAnime>>())
+    val topRatedAnime: StateFlow<TvSectionState<List<TvAnime>>> = _topRatedAnime.asStateFlow()
+
+    private val _airingEntries = MutableStateFlow(TvSectionState<List<TvAiringEntry>>())
+    val airingEntries: StateFlow<TvSectionState<List<TvAiringEntry>>> = _airingEntries.asStateFlow()
+
+    private val _continueWatching = MutableStateFlow(TvSectionState<List<TvContinueEntry>>())
+    val continueWatching: StateFlow<TvSectionState<List<TvContinueEntry>>> = _continueWatching.asStateFlow()
 
     private val _isLoggedIn = MutableStateFlow(storage.isLoggedIn)
     val isLoggedIn: StateFlow<Boolean> = _isLoggedIn.asStateFlow()
@@ -91,6 +138,8 @@ class TvViewModel(
     init {
         if (storage.isLoggedIn) loadBookmarks()
     }
+
+    // region Search
 
     fun search(query: String) {
         if (query.isBlank()) {
@@ -148,6 +197,350 @@ class TvViewModel(
         )
     }
 
+    // endregion
+
+    // region Home
+
+    fun loadHome(force: Boolean = false) {
+        if (force) {
+            heroEntryId = null
+            _homeHero.update { it.copy(isLoading = true, error = null) }
+        }
+
+        loadAiring(force)
+        loadPopularAnime(force)
+        loadTopRatedAnime(force)
+        loadContinueWatching(force)
+        loadBookmarks()
+    }
+
+    fun loadAiring(force: Boolean = false) {
+        if (_airingEntries.value.isLoading) return
+        if (_airingEntries.value.isLoaded && !force) return
+
+        _airingEntries.update { it.copy(isLoading = true, error = null) }
+        disposables.add(
+            repository.airing()
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(
+                    { entries ->
+                        knownAnime.putAll(
+                            entries.associate { entry ->
+                                entry.entryId to TvAnime(
+                                    entry.entryId,
+                                    entry.title,
+                                    0,
+                                    entry.rating,
+                                    entry.coverUrl,
+                                    genres = entry.genres
+                                )
+                            }
+                        )
+                        _airingEntries.value = TvSectionState(isLoaded = true, data = entries)
+                        refreshHeroCandidate()
+                    },
+                    { error ->
+                        _airingEntries.update {
+                            it.copy(
+                                isLoading = false,
+                                error = error.message ?: "Airing-Anime konnten nicht geladen werden."
+                            )
+                        }
+                        refreshHeroCandidate()
+                    }
+                )
+        )
+    }
+
+    fun loadPopularAnime(force: Boolean = false) {
+        if (_popularAnime.value.isLoading) return
+        if (_popularAnime.value.isLoaded && !force) return
+
+        _popularAnime.update { it.copy(isLoading = true, error = null) }
+        disposables.add(
+            repository.popularAnime()
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(
+                    { anime ->
+                        knownAnime.putAll(anime.associateBy { it.id })
+                        _popularAnime.value = TvSectionState(isLoaded = true, data = anime)
+                    },
+                    { error ->
+                        _popularAnime.update {
+                            it.copy(
+                                isLoading = false,
+                                error = error.message ?: "Beliebte Anime konnten nicht geladen werden."
+                            )
+                        }
+                    }
+                )
+        )
+    }
+
+    fun loadTopRatedAnime(force: Boolean = false) {
+        if (_topRatedAnime.value.isLoading) return
+        if (_topRatedAnime.value.isLoaded && !force) return
+
+        _topRatedAnime.update { it.copy(isLoading = true, error = null) }
+        disposables.add(
+            repository.topRatedAnime()
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(
+                    { anime ->
+                        knownAnime.putAll(anime.associateBy { it.id })
+                        _topRatedAnime.value = TvSectionState(isLoaded = true, data = anime)
+                        refreshHeroCandidate()
+                    },
+                    { error ->
+                        _topRatedAnime.update {
+                            it.copy(
+                                isLoading = false,
+                                error = error.message ?: "Top bewertete Anime konnten nicht geladen werden."
+                            )
+                        }
+                        refreshHeroCandidate()
+                    }
+                )
+        )
+    }
+
+    fun loadContinueWatching(force: Boolean = false) {
+        when {
+            !storage.isLoggedIn -> {
+                historyCache = emptyList()
+                applyContinueWatching(emptyList(), _continueWatching.value.error)
+            }
+            !force && _continueWatching.value.isLoaded -> {
+                applyContinueWatching(historyCache.orEmpty(), _continueWatching.value.error)
+            }
+            _continueWatching.value.isLoading -> Unit
+            else -> {
+                _continueWatching.update { it.copy(isLoading = true, error = null) }
+                disposables.add(
+                    repository.history()
+                        .subscribeOn(Schedulers.io())
+                        .observeOn(AndroidSchedulers.mainThread())
+                        .subscribe(
+                            { history ->
+                                historyCache = history
+                                applyContinueWatching(history, null)
+                            },
+                            { error ->
+                                val cached = historyCache.orEmpty()
+                                applyContinueWatching(
+                                    cached,
+                                    if (cached.isEmpty() && storage.getLocalWatchProgress().isEmpty()) {
+                                        error.message ?: "Der Verlauf konnte nicht geladen werden."
+                                    } else {
+                                        null
+                                    }
+                                )
+                            }
+                        )
+                )
+            }
+        }
+    }
+
+    private fun applyContinueWatching(history: List<TvContinueEntry>, error: String?) {
+        val local = storage.getLocalWatchProgress().map { progress ->
+            progress.toTvContinueEntry(ProxerUrls.entryImage(progress.entryId).toString())
+        }
+
+        _continueWatching.value = TvSectionState(
+            isLoaded = true,
+            data = mergeContinueWatching(local, history),
+            error = error
+        )
+    }
+
+    private fun refreshHeroCandidate() {
+        val airingCandidate = _airingEntries.value.data.orEmpty()
+            .maxByOrNull { it.rating }
+            ?.let { entry ->
+                TvAnime(
+                    id = entry.entryId,
+                    title = entry.title,
+                    episodeAmount = 0,
+                    rating = entry.rating,
+                    coverUrl = entry.coverUrl,
+                    genres = entry.genres
+                )
+            }
+        val candidate = airingCandidate ?: _topRatedAnime.value.data?.firstOrNull()
+        if (candidate == null) {
+            _homeHero.update { it.copy(isLoading = false) }
+            return
+        }
+        val current = _homeHero.value
+
+        if (heroEntryId == candidate.id && (current.isLoading || current.isLoaded)) return
+
+        val existingHero = current.data?.takeIf { it.anime.id == candidate.id }
+
+        heroEntryId = candidate.id
+        _homeHero.value = TvSectionState(
+            isLoading = true,
+            data = existingHero ?: HomeHero(candidate, null)
+        )
+        disposables.add(
+            repository.info(candidate.id)
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(
+                    { info ->
+                        if (heroEntryId == candidate.id) {
+                            val anime = candidate.copy(
+                                title = info.title,
+                                episodeAmount = info.episodeAmount,
+                                rating = info.rating,
+                                state = info.state,
+                                genres = info.genres
+                            )
+                            knownAnime[anime.id] = anime
+                            _homeHero.value = TvSectionState(isLoaded = true, data = HomeHero(anime, info))
+                        }
+                    },
+                    {
+                        if (heroEntryId == candidate.id) {
+                            _homeHero.value = TvSectionState(
+                                isLoaded = true,
+                                data = existingHero ?: HomeHero(candidate, null)
+                            )
+                        }
+                    }
+                )
+        )
+    }
+
+    // endregion
+
+    // region Detail
+
+    fun loadDetail(entryId: String, force: Boolean = false) {
+        if (!force && detailEntryId == entryId) return
+
+        detailEntryId = entryId
+        _info.value = null
+        _infoError.value = null
+        _episodes.value = emptyList()
+        _episodesError.value = null
+        _relations.value = TvSectionState(isLoading = true)
+        _recommendations.value = TvSectionState(isLoading = true)
+        _error.value = null
+
+        loadInfo(entryId)
+        loadEpisodes(entryId)
+        loadRelations(entryId)
+        loadRecommendations(entryId)
+    }
+
+    private fun loadInfo(entryId: String) {
+        _infoLoading.value = true
+        disposables.add(
+            repository.info(entryId)
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(
+                    { info ->
+                        if (detailEntryId == entryId) {
+                            _info.value = info
+                            _infoLoading.value = false
+                            knownAnime[entryId] = TvAnime(
+                                id = entryId,
+                                title = info.title,
+                                episodeAmount = info.episodeAmount,
+                                rating = info.rating,
+                                coverUrl = ProxerUrls.entryImage(entryId).toString(),
+                                state = info.state,
+                                genres = info.genres
+                            )
+                        }
+                    },
+                    { error ->
+                        if (detailEntryId == entryId) {
+                            _infoLoading.value = false
+                            _infoError.value = error.message ?: "Informationen konnten nicht geladen werden."
+                        }
+                    }
+                )
+        )
+    }
+
+    private fun loadEpisodes(entryId: String) {
+        _episodesLoading.value = true
+        disposables.add(
+            repository.episodes(entryId)
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(
+                    { episodes ->
+                        if (detailEntryId == entryId) {
+                            _episodes.value = episodes
+                            _episodesLoading.value = false
+                        }
+                    },
+                    { error ->
+                        if (detailEntryId == entryId) {
+                            _episodesLoading.value = false
+                            _episodesError.value = error.message ?: "Episoden konnten nicht geladen werden."
+                        }
+                    }
+                )
+        )
+    }
+
+    private fun loadRelations(entryId: String) {
+        disposables.add(
+            repository.relations(entryId)
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(
+                    { relations ->
+                        if (detailEntryId == entryId) {
+                            _relations.value = TvSectionState(isLoaded = true, data = relations)
+                        }
+                    },
+                    { error ->
+                        if (detailEntryId == entryId) {
+                            _relations.value = TvSectionState(isLoaded = true, error = error.message)
+                        }
+                    }
+                )
+        )
+    }
+
+    private fun loadRecommendations(entryId: String) {
+        disposables.add(
+            repository.recommendations(entryId)
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(
+                    { recommendations ->
+                        if (detailEntryId == entryId) {
+                            _recommendations.value = TvSectionState(isLoaded = true, data = recommendations)
+                        }
+                    },
+                    { error ->
+                        if (detailEntryId == entryId) {
+                            _recommendations.value = TvSectionState(isLoaded = true, error = error.message)
+                        }
+                    }
+                )
+        )
+    }
+
+    // endregion
+
+    // region Bookmarks and account
+
+    fun rememberAnime(anime: TvAnime) {
+        knownAnime[anime.id] = anime
+    }
+
     fun rememberBookmark(bookmark: TvBookmark) {
         knownAnime[bookmark.entryId] = TvAnime(
             bookmark.entryId,
@@ -163,25 +556,48 @@ class TvViewModel(
     fun loadBookmarks() {
         if (!storage.isLoggedIn) {
             _bookmarks.value = emptyList()
+            _bookmarksLoading.value = false
             return
         }
+        if (_bookmarksLoading.value) return
 
-        _isLoading.value = true
-        _error.value = null
+        _bookmarksLoading.value = true
+        _bookmarksError.value = null
         disposables.add(
             repository.bookmarks(0)
                 .subscribeOn(Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())
-                .doFinally { _isLoading.value = false }
+                .doFinally { _bookmarksLoading.value = false }
                 .subscribe(
-                    { _bookmarks.value = it },
-                    { _error.value = it.message ?: "Die Merkliste konnte nicht geladen werden." }
+                    { bookmarks ->
+                        knownAnime.putAll(
+                            bookmarks.associate { bookmark ->
+                                bookmark.entryId to TvAnime(
+                                    bookmark.entryId,
+                                    bookmark.title,
+                                    bookmark.episode,
+                                    0f,
+                                    bookmark.coverUrl
+                                )
+                            }
+                        )
+                        _bookmarks.value = bookmarks
+                    },
+                    { _bookmarksError.value = it.message ?: "Die Merkliste konnte nicht geladen werden." }
                 )
         )
     }
 
+    private fun isLastEpisode(entryId: String, episode: Int): Boolean {
+        val total = _info.value?.episodeAmount?.takeIf { it > 0 && detailEntryId == entryId }
+            ?: _episodes.value.maxOfOrNull { it.number }?.takeIf { detailEntryId == entryId }
+            ?: return false
+        return episode >= total
+    }
+
     fun handleEpisodeCompleted(entryId: String, episode: Int, language: AnimeLanguage) {
         advanceBookmarkIfNeeded(entryId, episode + 1, language)
+        clearLocalProgress(entryId, episode, language)
 
         if (isLastEpisode(entryId, episode) && pendingFinish.add(entryId)) {
             disposables.add(
@@ -194,13 +610,6 @@ class TvViewModel(
                     )
             )
         }
-    }
-
-    private fun isLastEpisode(entryId: String, episode: Int): Boolean {
-        val total = _info.value?.episodeAmount?.takeIf { it > 0 }
-            ?: _episodes.value.maxOfOrNull { it.number }
-            ?: return false
-        return episode >= total
     }
 
     fun advanceBookmarkIfNeeded(entryId: String, episode: Int, language: AnimeLanguage) {
@@ -236,15 +645,20 @@ class TvViewModel(
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(
                     { _bookmarks.value = _bookmarks.value.filterNot { it.id == bookmark.id } },
-                    { _error.value = it.message ?: "Der Eintrag konnte nicht entfernt werden." }
+                    { _bookmarksError.value = it.message ?: "Der Eintrag konnte nicht entfernt werden." }
                 )
         )
     }
+
+    // endregion
+
+    // region Playback
 
     fun loadSources(entryId: String, episode: Int, language: AnimeLanguage) {
         _isLoading.value = true
         _error.value = null
         _resolution.value = null
+        _sources.value = emptyList()
         disposables.add(
             repository.streams(entryId, episode, language)
                 .subscribeOn(Schedulers.io())
@@ -257,30 +671,10 @@ class TvViewModel(
         )
     }
 
-    fun loadEpisodes(entryId: String) {
-        _episodes.value = emptyList()
-        disposables.add(
-            repository.episodes(entryId)
-                .subscribeOn(Schedulers.io())
-                .observeOn(AndroidSchedulers.mainThread())
-                .subscribe(
-                    { _episodes.value = it },
-                    { _error.value = it.message ?: "Episoden konnten nicht geladen werden." }
-                )
-        )
-    }
-
-    fun loadInfo(entryId: String) {
-        _info.value = null
-        disposables.add(
-            repository.info(entryId)
-                .subscribeOn(Schedulers.io())
-                .observeOn(AndroidSchedulers.mainThread())
-                .subscribe(
-                    { _info.value = it },
-                    { _error.value = it.message ?: "Informationen konnten nicht geladen werden." }
-                )
-        )
+    fun clearResolution() {
+        _resolution.value = null
+        _error.value = null
+        _isLoading.value = false
     }
 
     fun resolve(source: TvSource) {
@@ -298,6 +692,46 @@ class TvViewModel(
                 )
         )
     }
+
+    fun recordPlaybackProgress(
+        entryId: String,
+        episode: Int,
+        language: AnimeLanguage,
+        positionMs: Long,
+        durationMs: Long
+    ) {
+        if (positionMs <= 0L || durationMs <= 0L || positionMs >= durationMs * 0.9) return
+
+        val now = System.currentTimeMillis()
+        if (now - lastProgressWrite < PROGRESS_WRITE_INTERVAL_MS) return
+        lastProgressWrite = now
+
+        val title = _info.value?.takeIf { detailEntryId == entryId }?.title
+            ?: knownAnime[entryId]?.title
+            ?: "Anime"
+
+        storage.putLocalWatchProgress(
+            LocalWatchProgress(
+                entryId = entryId,
+                title = title,
+                episode = episode,
+                language = language.name,
+                positionMs = positionMs,
+                durationMs = durationMs,
+                updatedAt = now
+            )
+        )
+        applyContinueWatching(historyCache.orEmpty(), _continueWatching.value.error)
+    }
+
+    private fun clearLocalProgress(entryId: String, episode: Int, language: AnimeLanguage) {
+        storage.removeLocalWatchProgress(entryId, episode, language)
+        applyContinueWatching(historyCache.orEmpty(), _continueWatching.value.error)
+    }
+
+    // endregion
+
+    // region Skip times
 
     fun loadSkipTimes(entryId: String, episode: Int, episodeLengthSeconds: Int) {
         skipRequestId++
@@ -380,6 +814,10 @@ class TvViewModel(
         else -> false
     }
 
+    // endregion
+
+    // region Login
+
     fun login(username: String, password: String, secretKey: String, onSuccess: () -> Unit) {
         if (username.isBlank() || password.isBlank()) {
             _error.value = "Benutzername und Passwort werden benötigt."
@@ -411,7 +849,9 @@ class TvViewModel(
                     {
                         _isLoggedIn.value = true
                         _username.value = normalizedUsername
+                        _bookmarksError.value = null
                         loadBookmarks()
+                        loadContinueWatching(force = true)
                         onSuccess()
                     },
                     {
@@ -432,7 +872,12 @@ class TvViewModel(
         _isLoggedIn.value = false
         _username.value = ""
         _bookmarks.value = emptyList()
+        _bookmarksError.value = null
+        historyCache = emptyList()
+        _continueWatching.value = TvSectionState(isLoaded = true, data = emptyList())
     }
+
+    // endregion
 
     override fun onCleared() {
         skipRequestId++

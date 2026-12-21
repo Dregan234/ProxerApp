@@ -7,6 +7,7 @@ dependencies {
     implementation "androidx.compose.foundation:foundation"
     implementation "androidx.compose.material3:material3"
     implementation "androidx.compose.material:material-icons-extended"
+    implementation "androidx.tv:tv-material:$tvMaterialVersion"
     implementation "androidx.compose.ui:ui"
     implementation "androidx.compose.ui:ui-tooling-preview"
     debugImplementation "androidx.compose.ui:ui-tooling"
@@ -72,4 +73,6 @@ dependencies {
     kapt "com.squareup.moshi:moshi-kotlin-codegen:$moshiVersion"
 
     compileOnly "com.github.pengrad:jdk9-deps:$jdkDeps9Version"
+
+    testImplementation "junit:junit:$junitVersion"
 }
