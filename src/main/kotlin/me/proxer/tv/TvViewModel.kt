@@ -34,6 +34,19 @@ private const val SKIP_TIMES_RETRY_DELAY_SECONDS = 3L
 private const val SKIP_TIMES_TAG = "SkipTimes"
 private const val PROGRESS_WRITE_INTERVAL_MS = 5_000L
 
+private data class PreparedWatchStart(
+    val entryId: String,
+    val episode: Int,
+    val language: AnimeLanguage,
+    val sources: List<TvSource>,
+    val resolution: StreamResolutionResult?,
+    val error: String?,
+    val hosterName: String?
+) {
+    fun matches(entryId: String, episode: Int, language: AnimeLanguage): Boolean =
+        this.entryId == entryId && this.episode == episode && this.language == language
+}
+
 class TvViewModel(
     private val api: ProxerApi,
     val storage: StorageHelper,
@@ -76,11 +89,11 @@ class TvViewModel(
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
-    private val _sources = MutableStateFlow<List<TvSource>>(emptyList())
-    val sources: StateFlow<List<TvSource>> = _sources.asStateFlow()
+    private val _watchPlayback = MutableStateFlow(WatchPlaybackState())
+    val watchPlayback: StateFlow<WatchPlaybackState> = _watchPlayback.asStateFlow()
 
-    private val _resolution = MutableStateFlow<StreamResolutionResult?>(null)
-    val resolution: StateFlow<StreamResolutionResult?> = _resolution.asStateFlow()
+    private val _nextEpisodeEnd = MutableStateFlow<NextEpisodeEndState>(NextEpisodeEndState.Idle)
+    val nextEpisodeEnd: StateFlow<NextEpisodeEndState> = _nextEpisodeEnd.asStateFlow()
 
     private val _skipTimes = MutableStateFlow<List<SkipTime>>(emptyList())
     val skipTimes: StateFlow<List<SkipTime>> = _skipTimes.asStateFlow()
@@ -139,6 +152,14 @@ class TvViewModel(
     private var loginUsername = ""
     private var skipRequestId = 0
     private var skipTimesRetryCount = 0
+    private var watchRequestId = 0
+    private var nextEpisodeRequestId = 0
+    private var prefetchRequestId = 0
+    private var activeWatchHoster: String? = null
+    private var pendingPreparedWatch: PreparedWatchStart? = null
+    private var prefetchedEpisodesEntryId: String? = null
+    private var prefetchedEpisodes: List<TvEpisode>? = null
+    private var episodePrefetchStartedEntryId: String? = null
 
     init {
         if (storage.isLoggedIn) loadBookmarks()
@@ -779,43 +800,362 @@ class TvViewModel(
 
     // region Playback
 
+    fun startWatch(entryId: String, episode: Int, language: AnimeLanguage) {
+        nextEpisodeRequestId++
+        prefetchRequestId++
+        _nextEpisodeEnd.value = NextEpisodeEndState.Idle
+        _skipTimes.value = emptyList()
+        prefetchedEpisodesEntryId = null
+        prefetchedEpisodes = null
+        episodePrefetchStartedEntryId = null
+        watchRequestId++
+
+        val prepared = pendingPreparedWatch?.takeIf { it.matches(entryId, episode, language) }
+        pendingPreparedWatch = null
+
+        if (prepared != null) {
+            activeWatchHoster = prepared.hosterName
+            _watchPlayback.value = WatchPlaybackState(
+                entryId = entryId,
+                episode = episode,
+                language = language,
+                isLoading = false,
+                sources = prepared.sources,
+                resolution = prepared.resolution,
+                error = prepared.error
+            )
+        } else {
+            loadSources(entryId, episode, language)
+        }
+    }
+
     fun loadSources(entryId: String, episode: Int, language: AnimeLanguage) {
-        _isLoading.value = true
-        _error.value = null
-        _resolution.value = null
-        _sources.value = emptyList()
+        val requestId = ++watchRequestId
+        activeWatchHoster = null
+        _watchPlayback.value = WatchPlaybackState(
+            entryId = entryId,
+            episode = episode,
+            language = language,
+            isLoading = true
+        )
         disposables.add(
             repository.streams(entryId, episode, language)
                 .subscribeOn(Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())
-                .doFinally { _isLoading.value = false }
                 .subscribe(
-                    { _sources.value = it },
-                    { _error.value = it.message ?: "Keine Quellen verfügbar." }
+                    { sources ->
+                        if (requestId == watchRequestId) {
+                            _watchPlayback.update { state ->
+                                if (state.matches(entryId, episode, language)) {
+                                    state.copy(isLoading = false, sources = sources, error = null)
+                                } else {
+                                    state
+                                }
+                            }
+                        }
+                    },
+                    { error ->
+                        if (requestId == watchRequestId) {
+                            _watchPlayback.update { state ->
+                                if (state.matches(entryId, episode, language)) {
+                                    state.copy(
+                                        isLoading = false,
+                                        sources = emptyList(),
+                                        error = error.message ?: "Keine Quellen verfügbar."
+                                    )
+                                } else {
+                                    state
+                                }
+                            }
+                        }
+                    }
                 )
         )
     }
 
     fun clearResolution() {
-        _resolution.value = null
-        _error.value = null
-        _isLoading.value = false
+        watchRequestId++
+        _watchPlayback.update { state ->
+            if (state.entryId != null) {
+                state.copy(resolution = null, error = null, isLoading = false)
+            } else {
+                state
+            }
+        }
     }
 
     fun resolve(source: TvSource) {
-        _isLoading.value = true
-        _error.value = null
-        _resolution.value = null
+        val playback = _watchPlayback.value
+        val entryId = playback.entryId ?: return
+        val episode = playback.episode
+        val language = playback.language ?: return
+        val requestId = ++watchRequestId
+
+        _watchPlayback.update { state ->
+            if (state.matches(entryId, episode, language)) {
+                state.copy(isLoading = true, error = null, resolution = null)
+            } else {
+                state
+            }
+        }
         disposables.add(
             repository.resolve(source)
                 .subscribeOn(Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())
-                .doFinally { _isLoading.value = false }
                 .subscribe(
-                    { _resolution.value = it },
-                    { _error.value = it.message ?: "Die Quelle konnte nicht geöffnet werden." }
+                    { resolution ->
+                        if (requestId == watchRequestId &&
+                            _watchPlayback.value.matches(entryId, episode, language)
+                        ) {
+                            activeWatchHoster = source.hosterName
+                            _watchPlayback.update { state ->
+                                if (state.matches(entryId, episode, language)) {
+                                    state.copy(isLoading = false, resolution = resolution, error = null)
+                                } else {
+                                    state
+                                }
+                            }
+                        }
+                    },
+                    { error ->
+                        if (requestId == watchRequestId) {
+                            _watchPlayback.update { state ->
+                                if (state.matches(entryId, episode, language)) {
+                                    state.copy(
+                                        isLoading = false,
+                                        error = error.message ?: "Die Quelle konnte nicht geöffnet werden."
+                                    )
+                                } else {
+                                    state
+                                }
+                            }
+                        }
+                    }
                 )
         )
+    }
+
+    fun prepareNextEpisode(entryId: String, currentEpisode: Int, language: AnimeLanguage) {
+        val requestId = ++nextEpisodeRequestId
+        val hosterName = activeWatchHoster
+        _nextEpisodeEnd.value = NextEpisodeEndState.Preparing
+
+        val cachedEpisodes = prefetchedEpisodes.takeIf { prefetchedEpisodesEntryId == entryId }
+        prefetchedEpisodesEntryId = null
+        prefetchedEpisodes = null
+
+        if (cachedEpisodes != null) {
+            handleNextEpisodeList(requestId, entryId, cachedEpisodes, currentEpisode, language, hosterName)
+            return
+        }
+
+        disposables.add(
+            repository.episodes(entryId)
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(
+                    { episodes ->
+                        handleNextEpisodeList(requestId, entryId, episodes, currentEpisode, language, hosterName)
+                    },
+                    {
+                        if (requestId == nextEpisodeRequestId) {
+                            _nextEpisodeEnd.value = NextEpisodeEndState.LookupFailed
+                        }
+                    }
+                )
+        )
+    }
+
+    private fun handleNextEpisodeList(
+        requestId: Int,
+        entryId: String,
+        episodes: List<TvEpisode>,
+        currentEpisode: Int,
+        language: AnimeLanguage,
+        hosterName: String?
+    ) {
+        if (requestId != nextEpisodeRequestId) return
+
+        val nextEpisode = nextAvailableEpisode(episodes, currentEpisode)
+        when {
+            nextEpisode == null -> {
+                _nextEpisodeEnd.value = NextEpisodeEndState.LastEpisode
+            }
+            !nextEpisode.offersLanguage(language) -> {
+                _nextEpisodeEnd.value = NextEpisodeEndState.LanguageUnavailable(nextEpisode.number, language)
+            }
+            else -> {
+                prepareNextEpisodeSources(
+                    requestId = requestId,
+                    entryId = entryId,
+                    nextEpisode = nextEpisode.number,
+                    language = language,
+                    hosterName = hosterName
+                )
+            }
+        }
+    }
+
+    private fun prefetchNextEpisodeEpisodes(entryId: String) {
+        if (prefetchedEpisodesEntryId == entryId || episodePrefetchStartedEntryId == entryId) return
+        val requestId = prefetchRequestId
+        episodePrefetchStartedEntryId = entryId
+        disposables.add(
+            repository.episodes(entryId)
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(
+                    { episodes ->
+                        if (requestId == prefetchRequestId && _watchPlayback.value.entryId == entryId) {
+                            prefetchedEpisodesEntryId = entryId
+                            prefetchedEpisodes = episodes
+                        }
+                    },
+                    { }
+                )
+        )
+    }
+
+    private fun prepareNextEpisodeSources(
+        requestId: Int,
+        entryId: String,
+        nextEpisode: Int,
+        language: AnimeLanguage,
+        hosterName: String?
+    ) {
+        disposables.add(
+            repository.streams(entryId, nextEpisode, language)
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(
+                    { sources ->
+                        if (requestId != nextEpisodeRequestId) return@subscribe
+
+                        val reusableSource = findReusableSource(sources, hosterName)
+                        when {
+                            sources.isEmpty() -> {
+                                _nextEpisodeEnd.value = NextEpisodeEndState.OpenSourceSelection(
+                                    PreparedNextEpisode.SourceChoice(nextEpisode, language, sources)
+                                )
+                            }
+                            reusableSource != null -> {
+                                resolveNextEpisodeSource(
+                                    requestId = requestId,
+                                    entryId = entryId,
+                                    nextEpisode = nextEpisode,
+                                    language = language,
+                                    sources = sources,
+                                    source = reusableSource
+                                )
+                            }
+                            else -> {
+                                _nextEpisodeEnd.value = NextEpisodeEndState.Countdown(
+                                    PreparedNextEpisode.SourceChoice(nextEpisode, language, sources)
+                                )
+                            }
+                        }
+                    },
+                    { error ->
+                        if (requestId == nextEpisodeRequestId) {
+                            _nextEpisodeEnd.value = NextEpisodeEndState.OpenSourceSelection(
+                                PreparedNextEpisode.SourceChoice(
+                                    episode = nextEpisode,
+                                    language = language,
+                                    sources = emptyList(),
+                                    error = error.message ?: "Keine Quellen verfügbar."
+                                )
+                            )
+                        }
+                    }
+                )
+        )
+    }
+
+    private fun resolveNextEpisodeSource(
+        requestId: Int,
+        entryId: String,
+        nextEpisode: Int,
+        language: AnimeLanguage,
+        sources: List<TvSource>,
+        source: TvSource
+    ) {
+        disposables.add(
+            repository.resolve(source)
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(
+                    { resolution ->
+                        if (requestId != nextEpisodeRequestId) return@subscribe
+
+                        if (resolution is StreamResolutionResult.Video) {
+                            _nextEpisodeEnd.value = NextEpisodeEndState.Countdown(
+                                PreparedNextEpisode.Video(
+                                    episode = nextEpisode,
+                                    language = language,
+                                    sources = sources,
+                                    hosterName = source.hosterName,
+                                    resolution = resolution
+                                )
+                            )
+                        } else {
+                            _nextEpisodeEnd.value = NextEpisodeEndState.OpenSourceSelection(
+                                PreparedNextEpisode.SourceChoice(nextEpisode, language, sources)
+                            )
+                        }
+                    },
+                    { error ->
+                        if (requestId == nextEpisodeRequestId) {
+                            _nextEpisodeEnd.value = NextEpisodeEndState.OpenSourceSelection(
+                                PreparedNextEpisode.SourceChoice(
+                                    episode = nextEpisode,
+                                    language = language,
+                                    sources = sources,
+                                    error = error.message ?: "Die Quelle konnte nicht geöffnet werden."
+                                )
+                            )
+                        }
+                    }
+                )
+        )
+    }
+
+    fun consumeNextEpisodePreparation(): PreparedNextEpisode? {
+        val prepared = when (val state = _nextEpisodeEnd.value) {
+            is NextEpisodeEndState.Countdown -> state.prepared
+            is NextEpisodeEndState.OpenSourceSelection -> state.prepared
+            else -> return null
+        }
+        val entryId = _watchPlayback.value.entryId ?: return null
+
+        nextEpisodeRequestId++
+        _nextEpisodeEnd.value = NextEpisodeEndState.Idle
+        pendingPreparedWatch = when (prepared) {
+            is PreparedNextEpisode.Video -> PreparedWatchStart(
+                entryId = entryId,
+                episode = prepared.episode,
+                language = prepared.language,
+                sources = prepared.sources,
+                resolution = prepared.resolution,
+                error = null,
+                hosterName = prepared.hosterName
+            )
+            is PreparedNextEpisode.SourceChoice -> PreparedWatchStart(
+                entryId = entryId,
+                episode = prepared.episode,
+                language = prepared.language,
+                sources = prepared.sources,
+                resolution = null,
+                error = prepared.error,
+                hosterName = null
+            )
+        }
+        return prepared
+    }
+
+    fun cancelNextEpisodePreparation() {
+        nextEpisodeRequestId++
+        _nextEpisodeEnd.value = NextEpisodeEndState.Idle
+        pendingPreparedWatch = null
     }
 
     fun recordPlaybackProgress(
@@ -825,7 +1165,13 @@ class TvViewModel(
         positionMs: Long,
         durationMs: Long
     ) {
-        if (positionMs <= 0L || durationMs <= 0L || positionMs >= durationMs * 0.9) return
+        if (positionMs <= 0L || durationMs <= 0L) return
+        if (positionMs >= durationMs * 0.9) {
+            if (_watchPlayback.value.matches(entryId, episode, language)) {
+                prefetchNextEpisodeEpisodes(entryId)
+            }
+            return
+        }
 
         val now = System.currentTimeMillis()
         if (now - lastProgressWrite < PROGRESS_WRITE_INTERVAL_MS) return
@@ -1003,6 +1349,7 @@ class TvViewModel(
 
     override fun onCleared() {
         skipRequestId++
+        nextEpisodeRequestId++
         disposables.clear()
         super.onCleared()
     }

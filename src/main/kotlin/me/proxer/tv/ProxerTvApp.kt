@@ -616,9 +616,18 @@ private fun TvNavHost(
                 entryId = id,
                 episode = episode,
                 language = language,
-                viewModel = viewModel
+                viewModel = viewModel,
+                onAutoAdvance = { nextEpisode, nextLanguage ->
+                    navController.navigate(watchRoute(id, nextEpisode, nextLanguage)) {
+                        popUpTo(WATCH_ROUTE) { inclusive = true }
+                    }
+                },
+                onExit = { navController.popBackStack() }
             )
-            BackHandler { navController.popBackStack() }
+            BackHandler {
+                viewModel.cancelNextEpisodePreparation()
+                navController.popBackStack()
+            }
         }
     }
 }

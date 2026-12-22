@@ -14,10 +14,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,6 +31,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -86,8 +89,11 @@ import kotlinx.coroutines.isActive
 import me.proxer.app.anime.resolver.StreamResolutionResult
 import me.proxer.app.util.data.StorageHelper
 import me.proxer.library.enums.AnimeLanguage
+import me.proxer.tv.NextEpisodeEndState
+import me.proxer.tv.PreparedNextEpisode
 import me.proxer.tv.TvSource
 import me.proxer.tv.TvViewModel
+import me.proxer.tv.WatchPlaybackState
 import me.proxer.tv.aniskip.SkipTime
 import me.proxer.tv.ui.components.TvBadge
 import me.proxer.tv.ui.components.TvCardShape
@@ -103,28 +109,41 @@ import me.proxer.tv.ui.theme.ProxerRed
 import kotlin.math.roundToInt
 
 private const val NEXT_EPISODE_THRESHOLD = 0.9f
+private const val AUTO_ADVANCE_COUNTDOWN_SECONDS = 10
+private const val END_CARD_DURATION_MS = 2_000L
 
 @Composable
 fun WatchScreen(
     entryId: String,
     episode: Int,
     language: AnimeLanguage,
-    viewModel: TvViewModel
+    viewModel: TvViewModel,
+    onAutoAdvance: (episode: Int, language: AnimeLanguage) -> Unit,
+    onExit: () -> Unit
 ) {
-    val sources by viewModel.sources.collectAsState()
-    val resolution by viewModel.resolution.collectAsState()
+    val playbackState by viewModel.watchPlayback.collectAsState()
+    val playback = playbackState.takeIf { it.matches(entryId, episode, language) }
+        ?: WatchPlaybackState(
+            entryId = entryId,
+            episode = episode,
+            language = language,
+            isLoading = true
+        )
+    val sources = playback.sources
+    val resolution = playback.resolution
+    val loading = playback.isLoading
+    val error = playback.error
     val skipTimes by viewModel.skipTimes.collectAsState()
-    val loading by viewModel.isLoading.collectAsState()
-    val error by viewModel.error.collectAsState()
+    val endState by viewModel.nextEpisodeEnd.collectAsState()
     val anime = viewModel.animeFor(entryId)
 
     LaunchedEffect(entryId, episode, language) {
-        viewModel.loadSources(entryId, episode, language)
+        viewModel.startWatch(entryId, episode, language)
     }
 
     when (val result = resolution) {
         is StreamResolutionResult.Video -> {
-            Media3VideoPlayer(
+            AutoAdvancingVideoPlayer(
                 video = result,
                 title = anime?.title ?: "Anime",
                 entryId = entryId,
@@ -137,7 +156,13 @@ fun WatchScreen(
                     viewModel.recordPlaybackProgress(entryId, episode, language, positionMs, durationMs)
                     viewModel.advanceBookmarkIfNeeded(entryId, episode, language)
                 },
-                onCompleted = { viewModel.handleEpisodeCompleted(entryId, episode, language) }
+                onCompleted = { viewModel.handleEpisodeCompleted(entryId, episode, language) },
+                onEnded = { viewModel.prepareNextEpisode(entryId, episode, language) },
+                endState = endState,
+                consumePrepared = viewModel::consumeNextEpisodePreparation,
+                cancelPreparation = viewModel::cancelNextEpisodePreparation,
+                onAutoAdvance = onAutoAdvance,
+                onExit = onExit
             )
         }
         is StreamResolutionResult.App -> {
@@ -354,6 +379,206 @@ private fun WatchMessageScreen(
 
 @Composable
 @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
+private fun AutoAdvancingVideoPlayer(
+    video: StreamResolutionResult.Video,
+    title: String,
+    entryId: String,
+    episode: Int,
+    language: AnimeLanguage,
+    storage: StorageHelper,
+    skipTimes: List<SkipTime>,
+    onLoadSkipTimes: (Int) -> Unit,
+    onProgress: (Long, Long) -> Unit,
+    onCompleted: () -> Unit,
+    onEnded: () -> Unit,
+    endState: NextEpisodeEndState,
+    consumePrepared: () -> PreparedNextEpisode?,
+    cancelPreparation: () -> Unit,
+    onAutoAdvance: (episode: Int, language: AnimeLanguage) -> Unit,
+    onExit: () -> Unit
+) {
+    var remainingSeconds by remember(endState) {
+        mutableIntStateOf(
+            if (endState is NextEpisodeEndState.Countdown) AUTO_ADVANCE_COUNTDOWN_SECONDS else 0
+        )
+    }
+
+    fun advanceNow() {
+        val prepared = consumePrepared() ?: return
+        onAutoAdvance(prepared.episode, prepared.language)
+    }
+
+    fun exitAfterEnd() {
+        if (endState == NextEpisodeEndState.Idle) return
+        cancelPreparation()
+        onExit()
+    }
+
+    LaunchedEffect(endState) {
+        when (endState) {
+            is NextEpisodeEndState.Countdown -> {
+                remainingSeconds = AUTO_ADVANCE_COUNTDOWN_SECONDS
+                while (remainingSeconds > 0) {
+                    delay(1_000)
+                    remainingSeconds -= 1
+                }
+                advanceNow()
+            }
+            is NextEpisodeEndState.OpenSourceSelection -> advanceNow()
+            NextEpisodeEndState.LastEpisode,
+            NextEpisodeEndState.LookupFailed -> {
+                delay(END_CARD_DURATION_MS)
+                exitAfterEnd()
+            }
+            else -> Unit
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Media3VideoPlayer(
+            video = video,
+            title = title,
+            entryId = entryId,
+            episode = episode,
+            language = language,
+            storage = storage,
+            skipTimes = skipTimes,
+            onLoadSkipTimes = onLoadSkipTimes,
+            onProgress = onProgress,
+            onCompleted = onCompleted,
+            onEnded = onEnded,
+            overlayVisible = endState.isOverlayVisible(),
+            onOverlayConfirm = {
+                when (endState) {
+                    is NextEpisodeEndState.Countdown -> advanceNow()
+                    is NextEpisodeEndState.LanguageUnavailable -> exitAfterEnd()
+                    else -> Unit
+                }
+            }
+        )
+        NextEpisodeEndOverlay(
+            state = endState,
+            remainingSeconds = remainingSeconds,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 36.dp, bottom = 32.dp)
+        )
+    }
+}
+
+private fun NextEpisodeEndState.isOverlayVisible(): Boolean = when (this) {
+    NextEpisodeEndState.Idle,
+    is NextEpisodeEndState.OpenSourceSelection -> false
+    else -> true
+}
+
+@Composable
+private fun NextEpisodeEndOverlay(
+    state: NextEpisodeEndState,
+    remainingSeconds: Int,
+    modifier: Modifier = Modifier
+) {
+    when (state) {
+        NextEpisodeEndState.Preparing -> {
+            EndOverlayCard(modifier) {
+                OverlayHeader()
+                Text(
+                    text = "Nächste Folge wird vorbereitet…",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White
+                )
+                OverlayHint("Zurück: Beenden")
+            }
+        }
+        is NextEpisodeEndState.Countdown -> {
+            EndOverlayCard(modifier) {
+                OverlayHeader()
+                Text(
+                    text = "Folge ${state.prepared.episode} · ${state.prepared.language.label()}",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = Color.White
+                )
+                Text(
+                    text = "in $remainingSeconds s",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
+                OverlayHint("OK: Jetzt abspielen · Zurück: Beenden")
+            }
+        }
+        is NextEpisodeEndState.LanguageUnavailable -> {
+            EndOverlayCard(modifier) {
+                OverlayHeader()
+                Text(
+                    text = "Nächste Folge nicht auf ${state.language.label()} verfügbar",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White
+                )
+                OverlayHint("OK oder Zurück: Beenden")
+            }
+        }
+        NextEpisodeEndState.LastEpisode -> {
+            EndOverlayCard(modifier) {
+                Text(
+                    text = "Letzte Folge beendet",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = Color.White
+                )
+                OverlayHint("Zurück: Beenden")
+            }
+        }
+        NextEpisodeEndState.LookupFailed -> {
+            EndOverlayCard(modifier) {
+                Text(
+                    text = "Nächste Folge konnte nicht geladen werden",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White
+                )
+                OverlayHint("Zurück: Beenden")
+            }
+        }
+        NextEpisodeEndState.Idle,
+        is NextEpisodeEndState.OpenSourceSelection -> Unit
+    }
+}
+
+@Composable
+private fun EndOverlayCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier = modifier
+            .widthIn(max = 460.dp)
+            .background(Color.Black.copy(alpha = 0.82f), RoundedCornerShape(16.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 22.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        content = content
+    )
+}
+
+@Composable
+private fun OverlayHeader() {
+    Text(
+        text = "NÄCHSTE FOLGE",
+        style = MaterialTheme.typography.labelMedium,
+        color = ProxerRed
+    )
+}
+
+@Composable
+private fun OverlayHint(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = Color.White.copy(alpha = 0.7f)
+    )
+}
+
+@Composable
+@androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 private fun Media3VideoPlayer(
     video: StreamResolutionResult.Video,
     title: String,
@@ -364,7 +589,10 @@ private fun Media3VideoPlayer(
     skipTimes: List<SkipTime>,
     onLoadSkipTimes: (Int) -> Unit,
     onProgress: (Long, Long) -> Unit,
-    onCompleted: () -> Unit
+    onCompleted: () -> Unit,
+    onEnded: () -> Unit,
+    overlayVisible: Boolean,
+    onOverlayConfirm: () -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val savedPosition = remember(video.url.toString(), entryId, episode, language) {
@@ -383,7 +611,8 @@ private fun Media3VideoPlayer(
     var skipButtonFocused by remember { mutableStateOf(false) }
     val positionState = remember { mutableLongStateOf(0L) }
     val durationState = remember { mutableLongStateOf(0L) }
-    var advancedToNext by remember { mutableStateOf(false) }
+    var advancedToNext by remember(entryId, episode, language, video.url.toString()) { mutableStateOf(false) }
+    var endHandled by remember(entryId, episode, language, video.url.toString()) { mutableStateOf(false) }
     var skipTimesRequested by remember(video.url.toString(), entryId, episode) { mutableStateOf(false) }
     var videoAspectRatio by remember(video.url.toString()) { mutableFloatStateOf(0f) }
     val activeSkipTime by remember(skipTimes) {
@@ -425,6 +654,10 @@ private fun Media3VideoPlayer(
                     if (!advancedToNext) {
                         advancedToNext = true
                         onCompleted()
+                    }
+                    if (!endHandled) {
+                        endHandled = true
+                        onEnded()
                     }
                 }
             }
@@ -518,6 +751,13 @@ private fun Media3VideoPlayer(
         }
     }
 
+    LaunchedEffect(overlayVisible) {
+        if (overlayVisible) {
+            skipButtonFocused = false
+            runCatching { playerFocusRequester.requestFocus() }
+        }
+    }
+
     LaunchedEffect(feedbackGeneration) {
         if (feedbackGeneration > 0) {
             delay(800)
@@ -558,7 +798,18 @@ private fun Media3VideoPlayer(
             .focusRequester(playerFocusRequester)
             .focusable()
             .onKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) {
+                if (event.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_BACK) {
+                    false
+                } else if (overlayVisible) {
+                    if (event.type == KeyEventType.KeyDown) {
+                        when (event.nativeKeyEvent.keyCode) {
+                            android.view.KeyEvent.KEYCODE_DPAD_CENTER,
+                            android.view.KeyEvent.KEYCODE_ENTER -> onOverlayConfirm()
+                            else -> Unit
+                        }
+                    }
+                    true
+                } else if (event.type != KeyEventType.KeyDown) {
                     false
                 } else {
                     when (event.nativeKeyEvent.keyCode) {
@@ -700,7 +951,7 @@ private fun Media3VideoPlayer(
                 }
             }
         }
-        activeSkipTime?.let { skipTime ->
+        activeSkipTime?.takeIf { !overlayVisible }?.let { skipTime ->
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
