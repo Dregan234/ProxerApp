@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -97,6 +98,7 @@ import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
+import me.proxer.app.R
 import me.proxer.tv.ui.RecompositionDebug
 import me.proxer.tv.ui.theme.ProxerRed
 import me.proxer.tv.ui.theme.ProxerRedLight
@@ -164,7 +166,7 @@ fun TvErrorState(
         }
         Spacer(Modifier.height(18.dp))
         Text(
-            text = "Etwas ist schiefgelaufen",
+            text = stringResource(R.string.tv_error_generic),
             style = MaterialTheme.typography.headlineSmall,
             color = MaterialTheme.colorScheme.onSurface
         )
@@ -176,7 +178,7 @@ fun TvErrorState(
         )
         Spacer(Modifier.height(24.dp))
         TvPrimaryButton(
-            text = "Erneut versuchen",
+            text = stringResource(R.string.tv_retry),
             onClick = onRetry,
             icon = Icons.Default.Refresh,
             modifier = Modifier.focusRequester(retryRequester)
@@ -359,7 +361,7 @@ fun TvRefreshButton(
         } else {
             Icon(
                 imageVector = Icons.Default.Refresh,
-                contentDescription = "Aktualisieren",
+                contentDescription = stringResource(R.string.tv_refresh),
                 modifier = Modifier.size(24.dp)
             )
         }
@@ -714,7 +716,7 @@ fun TvConfirmDialog(
 fun TvMessageDialog(
     title: String,
     message: String,
-    buttonLabel: String = "OK",
+    buttonLabel: String = stringResource(R.string.tv_ok),
     onDismiss: () -> Unit
 ) {
     val buttonRequester = remember { FocusRequester() }
@@ -766,7 +768,7 @@ fun TvChoiceDialog(
             }
             Spacer(Modifier.height(4.dp))
             TvOutlinedButton(
-                text = "Abbrechen",
+                text = stringResource(R.string.tv_cancel),
                 onClick = onDismiss,
                 modifier = Modifier.fillMaxWidth()
             )

@@ -70,6 +70,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -85,12 +86,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
+import me.proxer.app.R
 import me.proxer.tv.HomeHero
 import me.proxer.tv.TvAnime
 import me.proxer.tv.TvBookmark
 import me.proxer.tv.TvContinueEntry
 import me.proxer.tv.TvSectionState
 import me.proxer.tv.TvViewModel
+import me.proxer.tv.tvQuantityString
+import me.proxer.tv.tvString
 import me.proxer.tv.ui.LocalContentFocusRestorer
 import me.proxer.tv.ui.RecompositionDebug
 import me.proxer.tv.ui.components.TvCardShape
@@ -186,6 +190,7 @@ fun HomeScreen(
     }
 
     val slots = remember(
+        context,
         continueWatching,
         popular,
         topRated,
@@ -206,9 +211,12 @@ fun HomeScreen(
                     title = entry.title,
                     imageUrl = entry.coverUrl,
                     subtitle = buildString {
-                        append("Folge ${entry.episode}")
-                        entry.fraction?.let { append(" · ${(it * 100).toInt()} %") }
-                        entry.language?.let { append(" · ${it.label()}") }
+                        append(context.tvString(R.string.tv_episode_number, entry.episode))
+                        entry.fraction?.let {
+                            append(" · ")
+                            append(context.tvString(R.string.tv_percent, (it * 100).toInt()))
+                        }
+                        entry.language?.let { append(" · ${it.label(context)}") }
                     },
                     progress = entry.fraction,
                     badge = null,
@@ -216,19 +224,22 @@ fun HomeScreen(
                 )
             }
         val popularItems = popular.data.orEmpty().distinctBy { it.id }.map { anime ->
-            anime.toHomeCardItem("popular", onAnimeSelected)
+            anime.toHomeCardItem("popular", onAnimeSelected, context)
         }
         val topItems = topRated.data.orEmpty().distinctBy { it.id }.map { anime ->
-            anime.toHomeCardItem("top", onAnimeSelected)
+            anime.toHomeCardItem("top", onAnimeSelected, context)
         }
         val airingItems = airing.data.orEmpty().distinctBy { it.entryId }.map { entry ->
             HomeCardItem(
                 key = "airing:${entry.entryId}",
                 title = entry.title,
                 imageUrl = entry.coverUrl,
-                subtitle = "Folge ${entry.episode} · ${entry.weekDay.shortLabel()} ${entry.airTime.formatTime()}",
+                subtitle = listOf(
+                    context.tvString(R.string.tv_episode_number, entry.episode),
+                    "${entry.weekDay.shortLabel(context)} ${entry.airTime.formatTime()}"
+                ).joinToString(" · "),
                 progress = null,
-                badge = "Airing",
+                badge = context.tvString(R.string.tv_airing_badge),
                 onClick = {
                     onAnimeSelected(
                         TvAnime(
@@ -248,7 +259,11 @@ fun HomeScreen(
                 key = "bookmarks:${bookmark.id}",
                 title = bookmark.title,
                 imageUrl = bookmark.coverUrl,
-                subtitle = "Folge ${bookmark.episode} · ${bookmark.language.label()}",
+                subtitle = context.tvString(
+                    R.string.tv_episode_language,
+                    bookmark.episode,
+                    bookmark.language.label(context)
+                ),
                 progress = null,
                 badge = null,
                 onClick = { onBookmarkSelected(bookmark) }
@@ -266,11 +281,11 @@ fun HomeScreen(
             bookmarksLoading
 
         listOf(
-            HomeRowSpec("continue", "Weiter schauen", continueItems, continuePending),
-            HomeRowSpec("popular", "Beliebt", popularItems, popularPending),
-            HomeRowSpec("top", "Top bewertet", topItems, topPending),
-            HomeRowSpec("airing", "Aktuell airing", airingItems, airingPending),
-            HomeRowSpec("bookmarks", "Meine Merkliste", bookmarkItems, bookmarksPending)
+            HomeRowSpec("continue", context.tvString(R.string.tv_home_continue), continueItems, continuePending),
+            HomeRowSpec("popular", context.tvString(R.string.tv_home_popular), popularItems, popularPending),
+            HomeRowSpec("top", context.tvString(R.string.tv_home_top_rated), topItems, topPending),
+            HomeRowSpec("airing", context.tvString(R.string.tv_home_airing), airingItems, airingPending),
+            HomeRowSpec("bookmarks", context.tvString(R.string.tv_home_watchlist), bookmarkItems, bookmarksPending)
         ).filter { it.items.isNotEmpty() || it.showSkeleton }
     }
 
@@ -670,11 +685,19 @@ fun HomeScreen(
     }
 }
 
-private fun TvAnime.toHomeCardItem(rowKey: String, onAnimeSelected: (TvAnime) -> Unit): HomeCardItem {
+private fun TvAnime.toHomeCardItem(
+    rowKey: String,
+    onAnimeSelected: (TvAnime) -> Unit,
+    context: android.content.Context
+): HomeCardItem {
     val details = listOfNotNull(
-        ratingLabel(rating),
-        state?.label(),
-        "$episodeAmount Folgen".takeIf { episodeAmount > 0 }
+        ratingLabel(context, rating),
+        state?.label(context),
+        if (episodeAmount > 0) {
+            context.tvQuantityString(R.plurals.tv_episode_count, episodeAmount, episodeAmount)
+        } else {
+            null
+        }
     ).joinToString(" · ").ifBlank { null }
 
     return HomeCardItem(
@@ -807,14 +830,16 @@ private fun HomeHeroSection(
 
     val info = hero.info
     val anime = hero.anime
+    val context = LocalContext.current
     val metadata = listOfNotNull(
-        ratingLabel(anime.rating),
-        info?.state?.label(),
+        ratingLabel(context, anime.rating),
+        info?.state?.label(context),
         info?.year?.toString(),
-        info?.episodeAmount?.takeIf { it > 0 }?.let { "$it Folgen" }
+        info?.episodeAmount?.takeIf { it > 0 }?.let {
+            context.tvQuantityString(R.plurals.tv_episode_count, it, it)
+        }
     ).joinToString("  ·  ")
     val genres = (info?.genres ?: anime.genres).take(5).joinToString(" · ")
-    val context = LocalContext.current
     val backdropRequest = remember(anime.coverUrl) {
         ImageRequest.Builder(context)
             .data(anime.coverUrl)
@@ -879,7 +904,7 @@ private fun HomeHeroSection(
         ) {
             Column(modifier = Modifier.weight(1f).padding(end = 32.dp)) {
                 Text(
-                    text = "IM FOKUS",
+                    text = stringResource(R.string.tv_home_spotlight),
                     style = MaterialTheme.typography.labelMedium.copy(
                         letterSpacing = 1.4.sp,
                         color = MaterialTheme.colorScheme.primary
@@ -888,7 +913,7 @@ private fun HomeHeroSection(
                 if (info == null && state.isLoading) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "Wird geladen …",
+                        text = stringResource(R.string.tv_home_loading),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -931,7 +956,7 @@ private fun HomeHeroSection(
                 }
                 Spacer(Modifier.height(16.dp))
                 TvPrimaryButton(
-                    text = "Details",
+                    text = stringResource(R.string.tv_details),
                     onClick = onDetailsClick,
                     icon = Icons.Default.Info,
                     modifier = Modifier

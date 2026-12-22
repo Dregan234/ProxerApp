@@ -66,6 +66,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -86,6 +88,7 @@ import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import me.proxer.app.R
 import me.proxer.app.anime.resolver.StreamResolutionResult
 import me.proxer.app.util.data.StorageHelper
 import me.proxer.library.enums.AnimeLanguage
@@ -179,9 +182,9 @@ fun WatchScreen(
                 title = anime?.title,
                 episode = episode,
                 message = if (unavailable) {
-                    "Die benötigte TV-App ist nicht installiert."
+                    stringResource(R.string.tv_watch_tv_app_missing)
                 } else {
-                    "Die externe TV-App wurde geöffnet."
+                    stringResource(R.string.tv_watch_external_app_opened)
                 },
                 onBackToSources = { viewModel.clearResolution() }
             )
@@ -189,7 +192,7 @@ fun WatchScreen(
         is StreamResolutionResult.Link -> WatchMessageScreen(
             title = anime?.title,
             episode = episode,
-            message = "Diese Quelle kann auf dem TV nicht geöffnet werden.",
+            message = stringResource(R.string.tv_watch_source_not_supported),
             onBackToSources = { viewModel.clearResolution() }
         )
         is StreamResolutionResult.Message -> WatchMessageScreen(
@@ -223,6 +226,7 @@ private fun SourceSelectionScreen(
     onRetry: () -> Unit
 ) {
     val firstRequester = remember { FocusRequester() }
+    val context = LocalContext.current
 
     Column(
         modifier = Modifier
@@ -231,7 +235,7 @@ private fun SourceSelectionScreen(
             .padding(horizontal = 40.dp, vertical = 28.dp)
     ) {
         Text(
-            text = "QUELLE AUSWÄHLEN",
+            text = stringResource(R.string.tv_watch_select_source),
             style = MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.primary)
         )
         Spacer(Modifier.height(6.dp))
@@ -243,7 +247,11 @@ private fun SourceSelectionScreen(
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "Folge $episode · ${language.label()}",
+            text = stringResource(
+                R.string.tv_watch_episode_language,
+                episode,
+                language.label(context)
+            ),
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -254,7 +262,7 @@ private fun SourceSelectionScreen(
                 repeat(4) { TvListRowSkeleton(showPoster = false) }
             }
             error != null && sources.isEmpty() -> TvErrorState(message = error, onRetry = onRetry)
-            sources.isEmpty() -> TvEmptyState("Keine Quellen für diese Folge verfügbar.")
+            sources.isEmpty() -> TvEmptyState(stringResource(R.string.tv_watch_no_sources))
             else -> {
                 if (error != null) {
                     Text(
@@ -330,11 +338,11 @@ private fun SourceRow(
                 modifier = Modifier.weight(1f)
             )
             if (source.isAiring) {
-                TvBadge(text = "Airing", highlighted = true)
+                TvBadge(text = stringResource(R.string.tv_airing_badge), highlighted = true)
                 Spacer(Modifier.width(8.dp))
             }
             if (source.isOfficial) {
-                TvBadge(text = "Offiziell")
+                TvBadge(text = stringResource(R.string.tv_watch_source_official))
             }
         }
     }
@@ -362,7 +370,7 @@ private fun WatchMessageScreen(
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "Folge $episode",
+            text = stringResource(R.string.tv_episode_number, episode),
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.primary
         )
@@ -373,7 +381,7 @@ private fun WatchMessageScreen(
             color = Color.White.copy(alpha = 0.78f)
         )
         Spacer(Modifier.height(26.dp))
-        TvOutlinedButton(text = "Andere Quelle wählen", onClick = onBackToSources)
+        TvOutlinedButton(text = stringResource(R.string.tv_watch_other_source), onClick = onBackToSources)
     }
 }
 
@@ -478,64 +486,72 @@ private fun NextEpisodeEndOverlay(
     remainingSeconds: Int,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     when (state) {
         NextEpisodeEndState.Preparing -> {
             EndOverlayCard(modifier) {
                 OverlayHeader()
                 Text(
-                    text = "Nächste Folge wird vorbereitet…",
+                    text = stringResource(R.string.tv_next_episode_preparing),
                     style = MaterialTheme.typography.titleMedium,
                     color = Color.White
                 )
-                OverlayHint("Zurück: Beenden")
+                OverlayHint(stringResource(R.string.tv_hint_back_exit))
             }
         }
         is NextEpisodeEndState.Countdown -> {
             EndOverlayCard(modifier) {
                 OverlayHeader()
                 Text(
-                    text = "Folge ${state.prepared.episode} · ${state.prepared.language.label()}",
+                    text = stringResource(
+                        R.string.tv_watch_episode_language,
+                        state.prepared.episode,
+                        state.prepared.language.label(context)
+                    ),
                     style = MaterialTheme.typography.titleLarge,
                     color = Color.White
                 )
                 Text(
-                    text = "in $remainingSeconds s",
+                    text = stringResource(R.string.tv_next_episode_in_seconds, remainingSeconds),
                     style = MaterialTheme.typography.headlineMedium,
                     color = Color.White,
                     fontWeight = FontWeight.Bold
                 )
-                OverlayHint("OK: Jetzt abspielen · Zurück: Beenden")
+                OverlayHint(stringResource(R.string.tv_hint_ok_play_back_exit))
             }
         }
         is NextEpisodeEndState.LanguageUnavailable -> {
             EndOverlayCard(modifier) {
                 OverlayHeader()
                 Text(
-                    text = "Nächste Folge nicht auf ${state.language.label()} verfügbar",
+                    text = stringResource(
+                        R.string.tv_next_episode_language_unavailable,
+                        state.language.label(context)
+                    ),
                     style = MaterialTheme.typography.titleMedium,
                     color = Color.White
                 )
-                OverlayHint("OK oder Zurück: Beenden")
+                OverlayHint(stringResource(R.string.tv_hint_ok_or_back_exit))
             }
         }
         NextEpisodeEndState.LastEpisode -> {
             EndOverlayCard(modifier) {
                 Text(
-                    text = "Letzte Folge beendet",
+                    text = stringResource(R.string.tv_last_episode_finished),
                     style = MaterialTheme.typography.titleLarge,
                     color = Color.White
                 )
-                OverlayHint("Zurück: Beenden")
+                OverlayHint(stringResource(R.string.tv_hint_back_exit))
             }
         }
         NextEpisodeEndState.LookupFailed -> {
             EndOverlayCard(modifier) {
                 Text(
-                    text = "Nächste Folge konnte nicht geladen werden",
+                    text = stringResource(R.string.tv_next_episode_lookup_failed),
                     style = MaterialTheme.typography.titleMedium,
                     color = Color.White
                 )
-                OverlayHint("Zurück: Beenden")
+                OverlayHint(stringResource(R.string.tv_hint_back_exit))
             }
         }
         NextEpisodeEndState.Idle,
@@ -562,7 +578,7 @@ private fun EndOverlayCard(
 @Composable
 private fun OverlayHeader() {
     Text(
-        text = "NÄCHSTE FOLGE",
+        text = stringResource(R.string.tv_next_episode_header),
         style = MaterialTheme.typography.labelMedium,
         color = ProxerRed
     )
@@ -928,7 +944,11 @@ private fun Media3VideoPlayer(
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = "Folge $episode · ${language.label()}",
+                                text = stringResource(
+                                    R.string.tv_watch_episode_language,
+                                    episode,
+                                    language.label(context)
+                                ),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = Color.White.copy(alpha = 0.75f)
                             )
@@ -959,9 +979,9 @@ private fun Media3VideoPlayer(
             ) {
                 Text(
                     text = if (skipButtonFocused) {
-                        "OK: überspringen · ▲: zurück"
+                        stringResource(R.string.tv_skip_hint_focused)
                     } else {
-                        "▼ Auswählen"
+                        stringResource(R.string.tv_skip_hint_select)
                     },
                     style = MaterialTheme.typography.labelMedium,
                     color = Color.White,
@@ -971,7 +991,9 @@ private fun Media3VideoPlayer(
                         .padding(horizontal = 10.dp, vertical = 5.dp)
                 )
                 TvPrimaryButton(
-                    text = if (skipTime.type == "op") "Intro überspringen" else "Outro überspringen",
+                    text = stringResource(
+                        if (skipTime.type == "op") R.string.tv_skip_intro else R.string.tv_skip_outro
+                    ),
                     onClick = {
                         player.seekTo(skipTime.endTimeMs)
                         skipButtonFocused = false
@@ -1025,8 +1047,11 @@ private fun Media3VideoPlayer(
         }
         if (resumeDecision == null) {
             TvChoiceDialog(
-                title = "Wiedergabe fortsetzen?",
-                options = listOf("Fortsetzen", "Von vorne"),
+                title = stringResource(R.string.tv_resume_title),
+                options = listOf(
+                    stringResource(R.string.tv_resume_continue),
+                    stringResource(R.string.tv_resume_restart)
+                ),
                 onSelect = { index ->
                     resumeDecision = index == 0
                 },

@@ -74,31 +74,17 @@ fun summarizeReleaseNotes(notes: String): String {
     return collapsed.take(MAX_RELEASE_NOTES_LENGTH).trimEnd() + "…"
 }
 
-fun formatDownloadSize(bytes: Long): String {
+fun formatDownloadSize(bytes: Long, locale: Locale = Locale.getDefault()): String {
     val kb = 1024.0
     val mb = kb * 1024.0
     val gb = mb * 1024.0
 
     return when {
         bytes < kb -> "$bytes B"
-        bytes < mb -> "${formatOneDecimal(bytes / kb)} KB"
-        bytes < gb -> "${formatOneDecimal(bytes / mb)} MB"
-        else -> "${formatOneDecimal(bytes / gb)} GB"
+        bytes < mb -> "${formatOneDecimal(bytes / kb, locale)} KB"
+        bytes < gb -> "${formatOneDecimal(bytes / mb, locale)} MB"
+        else -> "${formatOneDecimal(bytes / gb, locale)} GB"
     }
 }
 
-fun formatDownloadProgress(progress: DownloadProgress): String {
-    val fraction = progress.fraction
-    val total = progress.totalBytes
-    val percent = progress.percent
-
-    return if (fraction == null || total == null || percent == null) {
-        "${formatDownloadSize(progress.receivedBytes)} heruntergeladen"
-    } else {
-        val received = formatDownloadSize(progress.receivedBytes)
-        val totalText = formatDownloadSize(total)
-        "$received / $totalText ($percent %)"
-    }
-}
-
-private fun formatOneDecimal(value: Double): String = String.format(Locale.GERMANY, "%.1f", value)
+private fun formatOneDecimal(value: Double, locale: Locale): String = String.format(locale, "%.1f", value)

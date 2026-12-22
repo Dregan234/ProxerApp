@@ -1,0 +1,239 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Navigation / rail -->
+    <string name="tv_nav_home">Home</string>
+    <string name="tv_nav_search">Search</string>
+    <string name="tv_nav_airing">Airing</string>
+    <string name="tv_nav_watchlist">Watchlist</string>
+    <string name="tv_nav_account">Account</string>
+    <string name="tv_logged_in">Signed in</string>
+    <string name="tv_guest_mode">Guest mode</string>
+
+    <!-- Common components -->
+    <string name="tv_error_generic">Something went wrong</string>
+    <string name="tv_retry">Try again</string>
+    <string name="tv_refresh">Refresh</string>
+    <string name="tv_ok">OK</string>
+    <string name="tv_cancel">Cancel</string>
+
+    <!-- Weekdays -->
+    <string name="tv_weekday_short_monday">Mon</string>
+    <string name="tv_weekday_short_tuesday">Tue</string>
+    <string name="tv_weekday_short_wednesday">Wed</string>
+    <string name="tv_weekday_short_thursday">Thu</string>
+    <string name="tv_weekday_short_friday">Fri</string>
+    <string name="tv_weekday_short_saturday">Sat</string>
+    <string name="tv_weekday_short_sunday">Sun</string>
+
+    <string name="tv_weekday_long_monday">Monday</string>
+    <string name="tv_weekday_long_tuesday">Tuesday</string>
+    <string name="tv_weekday_long_wednesday">Wednesday</string>
+    <string name="tv_weekday_long_thursday">Thursday</string>
+    <string name="tv_weekday_long_friday">Friday</string>
+    <string name="tv_weekday_long_saturday">Saturday</string>
+    <string name="tv_weekday_long_sunday">Sunday</string>
+
+    <!-- Date / time patterns -->
+    <string name="tv_date_pattern">MMM d</string>
+    <string name="tv_datetime_pattern">MMM d, HH:mm</string>
+
+    <!-- Media states -->
+    <string name="tv_state_pre_airing">Upcoming</string>
+    <string name="tv_state_airing">Airing</string>
+    <string name="tv_state_finished">Finished</string>
+    <string name="tv_state_cancelled">Cancelled</string>
+    <string name="tv_state_cancelled_sub">Cancelled (Sub)</string>
+
+    <!-- Media / anime languages -->
+    <string name="tv_media_language_german">German</string>
+    <string name="tv_media_language_english">English</string>
+    <string name="tv_media_language_german_sub">German Sub</string>
+    <string name="tv_media_language_german_dub">German Dub</string>
+    <string name="tv_media_language_english_sub">English Sub</string>
+    <string name="tv_media_language_english_dub">English Dub</string>
+    <string name="tv_media_language_other">Other</string>
+
+    <!-- Shared -->
+    <string name="tv_episode_number">Episode %1$d</string>
+    <string name="tv_episode_language">Episode %1$d · %2$s</string>
+    <string name="tv_percent">%1$d%%</string>
+    <string name="tv_airing_badge">Airing</string>
+    <plurals name="tv_episode_count">
+        <item quantity="one">%1$d episode</item>
+        <item quantity="other">%1$d episodes</item>
+    </plurals>
+
+    <!-- Home -->
+    <string name="tv_home_continue">Continue watching</string>
+    <string name="tv_home_popular">Popular</string>
+    <string name="tv_home_top_rated">Top rated</string>
+    <string name="tv_home_airing">Currently airing</string>
+    <string name="tv_home_watchlist">My watchlist</string>
+    <string name="tv_home_spotlight">FEATURED</string>
+    <string name="tv_home_loading">Loading…</string>
+    <string name="tv_details">Details</string>
+
+    <!-- Detail -->
+    <string name="tv_detail_login_required">Sign in in the Account section to use the watchlist.</string>
+    <string name="tv_detail_no_episodes">No episodes available for this anime.</string>
+    <string name="tv_detail_language_for_episode">Language for episode %1$d</string>
+    <string name="tv_watchlist_title">Watchlist</string>
+    <string name="tv_detail_also_known_as">Also known as: %1$s</string>
+    <string name="tv_detail_loading_details">Loading details…</string>
+    <string name="tv_detail_select_episode">Select episode</string>
+    <string name="tv_detail_in_watchlist">In watchlist</string>
+    <string name="tv_detail_add_to_watchlist">Add to watchlist</string>
+    <string name="tv_detail_progress_hint">Episode %1$d · %2$d%% watched</string>
+    <string name="tv_detail_bookmark_hint">Episode %1$d · %2$s</string>
+    <string name="tv_detail_description">Description</string>
+    <string name="tv_detail_no_description">No description available.</string>
+    <string name="tv_detail_information">Information</string>
+    <string name="tv_detail_status">Status</string>
+    <string name="tv_detail_unknown">Unknown</string>
+    <string name="tv_detail_year">Year</string>
+    <string name="tv_detail_episodes">Episodes</string>
+    <string name="tv_detail_rating">Rating</string>
+    <string name="tv_detail_no_rating">No rating</string>
+    <string name="tv_detail_languages">Languages</string>
+    <string name="tv_detail_genres">Genres</string>
+    <string name="tv_detail_relations">Relations</string>
+    <string name="tv_detail_recommendations">Recommendations</string>
+    <string name="tv_detail_tab_info">Info</string>
+    <string name="tv_detail_tab_episodes">Episodes (%1$d)</string>
+    <string name="tv_detail_tab_episodes_plain">Episodes</string>
+    <string name="tv_detail_episode_current">Current</string>
+    <string name="tv_detail_episode_watched">Watched</string>
+    <string name="tv_detail_episode_watch">Watch</string>
+
+    <!-- Search -->
+    <string name="tv_search_subtitle">Find anime by title and jump straight to the details.</string>
+    <string name="tv_search_placeholder">Enter anime title</string>
+    <string name="tv_search_action">Search</string>
+    <string name="tv_keyboard_hint">Press OK to open the on-screen keyboard.</string>
+    <string name="tv_search_recent">RECENTLY SEARCHED</string>
+    <string name="tv_search_clear_history">Clear history</string>
+    <string name="tv_search_prompt">Enter an anime title and start the search.</string>
+    <string name="tv_search_no_results">No anime found for “%1$s”.</string>
+    <string name="tv_search_loading_more">Loading more results…</string>
+
+    <!-- Airing -->
+    <string name="tv_airing_subtitle">Currently airing anime from the Proxer calendar</string>
+    <string name="tv_airing_day_label">DAY</string>
+    <string name="tv_filter_all">All</string>
+    <string name="tv_filter_today">Today</string>
+    <string name="tv_airing_sort_label">SORT BY</string>
+    <string name="tv_sort_air_time">Air time</string>
+    <string name="tv_sort_rating">Rating</string>
+    <string name="tv_sort_name">Name</string>
+    <string name="tv_airing_empty">No airing anime available right now.</string>
+    <string name="tv_airing_empty_filter">No airing anime for this filter.</string>
+
+    <!-- Watchlist -->
+    <string name="tv_watchlist_subtitle">Your saved anime with the last marked episode</string>
+    <string name="tv_watchlist_login_required">Sign in in the Account section to see your watchlist.</string>
+    <string name="tv_watchlist_empty">Your watchlist is empty.</string>
+    <string name="tv_watchlist_remove_title">Remove from watchlist?</string>
+    <string name="tv_watchlist_remove">Remove</string>
+    <string name="tv_watchlist_remove_description">Remove from watchlist</string>
+
+    <!-- Account -->
+    <string name="tv_account_subtitle">Proxer account, sync and app updates</string>
+    <string name="tv_account_connected">Connected to your Proxer account</string>
+    <string name="tv_account_sync_description">Your watchlist, history and new episodes sync live with your Proxer account.</string>
+    <string name="tv_sign_out">Sign out</string>
+    <string name="tv_account_guest_description">Search, anime details and airing are available without signing in. Sign in to sync your watchlist and history.</string>
+    <string name="tv_username">Username</string>
+    <string name="tv_username_placeholder">Proxer username</string>
+    <string name="tv_password">Password</string>
+    <string name="tv_2fa_key">2FA secret key</string>
+    <string name="tv_2fa_key_placeholder">Secret key</string>
+    <string name="tv_2fa_hint">Enter your 2FA secret key to complete sign-in.</string>
+    <string name="tv_sign_in_loading">Signing in…</string>
+    <string name="tv_sign_in">Sign in</string>
+    <string name="tv_app_updates">App &amp; Updates</string>
+    <string name="tv_checking_updates">Checking…</string>
+    <string name="tv_check_for_updates">Check for updates</string>
+    <string name="tv_updates_disabled_debug">Update checks are disabled in debug builds.</string>
+    <string name="tv_language_title">Language</string>
+    <string name="tv_language_system">System default</string>
+    <string name="tv_language_german">Deutsch</string>
+    <string name="tv_language_english">English</string>
+
+    <!-- Watch / player -->
+    <string name="tv_watch_tv_app_missing">The required TV app is not installed.</string>
+    <string name="tv_watch_external_app_opened">The external TV app was opened.</string>
+    <string name="tv_watch_source_not_supported">This source cannot be opened on the TV.</string>
+    <string name="tv_watch_select_source">SELECT SOURCE</string>
+    <string name="tv_watch_episode_language">Episode %1$d · %2$s</string>
+    <string name="tv_watch_no_sources">No sources available for this episode.</string>
+    <string name="tv_watch_source_official">Official</string>
+    <string name="tv_watch_other_source">Choose another source</string>
+    <string name="tv_next_episode_preparing">Preparing next episode…</string>
+    <string name="tv_hint_back_exit">Back: Exit</string>
+    <string name="tv_next_episode_in_seconds">in %1$d s</string>
+    <string name="tv_hint_ok_play_back_exit">OK: Play now · Back: Exit</string>
+    <string name="tv_next_episode_language_unavailable">Next episode is not available in %1$s</string>
+    <string name="tv_hint_ok_or_back_exit">OK or Back: Exit</string>
+    <string name="tv_last_episode_finished">Last episode finished</string>
+    <string name="tv_next_episode_lookup_failed">Could not load the next episode</string>
+    <string name="tv_next_episode_header">NEXT EPISODE</string>
+    <string name="tv_skip_hint_focused">OK: Skip · ▲: Back</string>
+    <string name="tv_skip_hint_select">▼ Select</string>
+    <string name="tv_skip_intro">Skip intro</string>
+    <string name="tv_skip_outro">Skip outro</string>
+    <string name="tv_resume_title">Resume playback?</string>
+    <string name="tv_resume_continue">Resume</string>
+    <string name="tv_resume_restart">From the beginning</string>
+
+    <!-- Updates -->
+    <string name="tv_update_available_title">Update available</string>
+    <string name="tv_update_now">Update</string>
+    <string name="tv_later">Later</string>
+    <string name="tv_install_permission_title">Allow installation</string>
+    <string name="tv_install_permission_message">Allow Proxer.Me to install apps from this source to complete the update.</string>
+    <string name="tv_open_settings">Open settings</string>
+    <string name="tv_update_failed_title">Update failed</string>
+    <string name="tv_no_update_title">No update available</string>
+    <string name="tv_up_to_date_message">You are already using the latest version (%1$s).</string>
+    <string name="tv_update_available_message">Version %1$s is available. You are using version %2$s.</string>
+    <string name="tv_update_downloading">Downloading update</string>
+    <string name="tv_update_version">Version %1$s</string>
+    <string name="tv_update_dont_close">Please do not close the app.</string>
+    <string name="tv_update_downloaded">%1$s downloaded</string>
+    <string name="tv_update_download_progress">%1$s / %2$s (%3$d%%)</string>
+    <string name="tv_update_disabled_play">Update checks are disabled for Play Store installations.</string>
+    <string name="tv_update_invalid_apk">The downloaded update file is invalid.</string>
+    <string name="tv_update_installer_failed">Could not open the system installer.</string>
+    <string name="tv_update_failed">The update failed.</string>
+    <string name="tv_update_no_connection">No connection to the update server.</string>
+    <string name="tv_update_empty_response">The update server response was empty.</string>
+    <string name="tv_update_unreadable_response">Could not read the update server response.</string>
+    <string name="tv_update_no_matching_package">No matching update package found.</string>
+    <string name="tv_update_version_unknown">Could not determine the update version.</string>
+    <string name="tv_update_empty_file">The update file is empty.</string>
+    <string name="tv_update_download_cancelled">Download cancelled.</string>
+    <string name="tv_update_no_newer_version">The downloaded file does not contain a newer version.</string>
+    <string name="tv_update_rate_limited">GitHub request limit reached. Please try again later.</string>
+    <string name="tv_update_no_release">No published version found.</string>
+    <string name="tv_update_server_error">The update server responded with error %1$d.</string>
+
+    <!-- Errors -->
+    <string name="tv_error_search">Search failed.</string>
+    <string name="tv_error_airing_load">Could not load airing anime.</string>
+    <string name="tv_error_popular_load">Could not load popular anime.</string>
+    <string name="tv_error_top_rated_load">Could not load top rated anime.</string>
+    <string name="tv_error_history_load">Could not load history.</string>
+    <string name="tv_error_info_load">Could not load information.</string>
+    <string name="tv_error_episodes_load">Could not load episodes.</string>
+    <string name="tv_error_watchlist_load">Could not load the watchlist.</string>
+    <string name="tv_error_watchlist_save">Could not save the entry.</string>
+    <string name="tv_error_watchlist_delete">Could not remove the entry.</string>
+    <string name="tv_error_no_sources">No sources available.</string>
+    <string name="tv_error_source_open">Could not open the source.</string>
+    <string name="tv_error_unsupported_source">Unsupported source</string>
+    <string name="tv_error_login_credentials">Username and password are required.</string>
+    <string name="tv_error_login_2fa">Please enter your 2FA secret key.</string>
+    <string name="tv_error_login_failed">Sign-in failed.</string>
+
+</resources>

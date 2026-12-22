@@ -67,35 +67,94 @@ fun mergeContinueWatching(
 
 fun completedEpisodeKey(entryId: String, episode: Int): String = "$entryId:$episode"
 
+data class ContinueBookmark(
+    val entryId: String,
+    val title: String,
+    val coverUrl: String,
+    val episode: Int,
+    val language: AnimeLanguage?,
+    val isAvailable: Boolean
+)
+
 /**
- * Removes finished entries from the continue-watching candidates before merging them.
+ * Builds the "Weiter schauen" row from active local progress, the current bookmarks (Merkliste) and history.
  *
- * Local entries represent active playback progress and are kept as long as the episode itself is not completed.
- * History entries are additionally dropped when the bookmark (the next episode to watch) has already moved past
- * them, which covers episodes completed on another device or before the local completion state existed.
+ * - Local progress is the most recent activity and wins for its anime as long as it is not behind the bookmark.
+ * - Available bookmarks represent the next episode to watch and are shown even without local progress.
+ * - Unavailable bookmarks (episode not released yet) add no card but suppress older episodes of that anime.
+ * - History is only a fallback for anime that are neither in local progress nor bookmarked.
  */
-fun filterContinueWatching(
+fun buildContinueWatching(
     local: List<TvContinueEntry>,
     history: List<TvContinueEntry>,
+    bookmarks: List<ContinueBookmark>,
     completedEntries: Set<String> = emptySet(),
     completedEpisodes: Set<String> = emptySet(),
-    bookmarkEpisodes: Map<String, Int> = emptyMap(),
     episodeAmounts: Map<String, Int> = emptyMap()
 ): List<TvContinueEntry> {
-    fun isFinished(entry: TvContinueEntry): Boolean {
-        if (entry.entryId in completedEntries) return true
-        if (completedEpisodeKey(entry.entryId, entry.episode) in completedEpisodes) return true
+    val bookmarkByEntryId = bookmarks.associateBy { it.entryId }
 
+    fun isCompleted(entryId: String, episode: Int): Boolean {
+        if (entryId in completedEntries) return true
+        return completedEpisodeKey(entryId, episode) in completedEpisodes
+    }
+
+    fun isBehindBookmark(entryId: String, episode: Int): Boolean {
+        val bookmark = bookmarkByEntryId[entryId] ?: return false
+        return episode < bookmark.episode
+    }
+
+    fun exceedsEpisodeAmount(entryId: String, episode: Int): Boolean {
+        val total = episodeAmounts[entryId]?.takeIf { it > 0 } ?: return false
+        return episode > total
+    }
+
+    fun isWatchedHistory(entry: TvContinueEntry): Boolean {
         val total = episodeAmounts[entry.entryId]?.takeIf { it > 0 } ?: return false
         return entry.episode >= total
     }
 
-    val filteredLocal = local.filterNot(::isFinished)
-    val filteredHistory = history.filterNot { entry ->
-        isFinished(entry) || (bookmarkEpisodes[entry.entryId]?.let { entry.episode < it } == true)
-    }
+    val filteredLocal = local
+        .filterNot { isCompleted(it.entryId, it.episode) }
+        .filterNot { isBehindBookmark(it.entryId, it.episode) }
+        .sortedByDescending { it.updatedAt }
+        .distinctBy { it.entryId }
 
-    return mergeContinueWatching(filteredLocal, filteredHistory)
+    val localIds = filteredLocal.mapTo(mutableSetOf()) { it.entryId }
+
+    val bookmarkEntries = bookmarks
+        .filter { bookmark ->
+            bookmark.isAvailable &&
+                bookmark.entryId !in localIds &&
+                !isCompleted(bookmark.entryId, bookmark.episode) &&
+                !exceedsEpisodeAmount(bookmark.entryId, bookmark.episode)
+        }
+        .map { bookmark ->
+            TvContinueEntry(
+                entryId = bookmark.entryId,
+                title = bookmark.title,
+                coverUrl = bookmark.coverUrl,
+                episode = bookmark.episode,
+                language = bookmark.language,
+                positionMs = 0L,
+                fraction = null,
+                updatedAt = 0L,
+                isLocal = false
+            )
+        }
+        .distinctBy { it.entryId }
+
+    val bookmarkIds = bookmarkEntries.mapTo(mutableSetOf()) { it.entryId }
+
+    val historyEntries = history
+        .filterNot { isCompleted(it.entryId, it.episode) }
+        .filterNot { isBehindBookmark(it.entryId, it.episode) }
+        .filterNot { it.entryId in localIds || it.entryId in bookmarkIds }
+        .filterNot(::isWatchedHistory)
+        .sortedByDescending { it.updatedAt }
+        .distinctBy { it.entryId }
+
+    return (filteredLocal + bookmarkEntries + historyEntries).take(MAX_CONTINUE_WATCHING_ENTRIES)
 }
 
 fun LocalWatchProgress.toTvContinueEntry(coverUrl: String) = TvContinueEntry(

@@ -1,8 +1,10 @@
 package me.proxer.tv
 
+import android.content.Context
 import io.reactivex.Flowable
 import io.reactivex.Maybe
 import io.reactivex.Single
+import me.proxer.app.R
 import me.proxer.app.anime.resolver.ProxerStreamAiringResolver
 import me.proxer.app.anime.resolver.StreamResolutionResult
 import me.proxer.app.anime.resolver.StreamResolverFactory
@@ -31,7 +33,8 @@ import java.util.concurrent.TimeUnit
 class TvRepository(
     private val api: ProxerApi,
     private val aniListApi: AniListApi,
-    private val aniSkipApi: AniSkipApi
+    private val aniSkipApi: AniSkipApi,
+    private val context: Context
 ) {
 
     fun search(query: String, page: Int): Single<List<TvAnime>> = api.list.mediaSearch()
@@ -160,7 +163,7 @@ class TvRepository(
 
     fun bookmarks(page: Int): Single<List<TvBookmark>> = api.ucp.bookmarks()
         .category(Category.ANIME)
-        .filterAvailable(true)
+        .filterAvailable(null)
         .page(page)
         .limit(PAGE_SIZE)
         .buildSingle()
@@ -172,7 +175,8 @@ class TvRepository(
                     title = bookmark.name,
                     episode = bookmark.episode,
                     language = bookmark.language,
-                    coverUrl = ProxerUrls.entryImage(bookmark.entryId).toString()
+                    coverUrl = ProxerUrls.entryImage(bookmark.entryId).toString(),
+                    isAvailable = bookmark.isAvailable
                 )
             }
         }
@@ -219,7 +223,7 @@ class TvRepository(
 
     fun resolve(source: TvSource): Single<StreamResolutionResult> =
         StreamResolverFactory.resolverFor(source.hosterName)?.resolve(source.id)
-            ?: Single.error(IllegalStateException("Nicht unterstützte Quelle"))
+            ?: Single.error(IllegalStateException(context.tvString(R.string.tv_error_unsupported_source)))
 
     fun episodes(entryId: String): Single<List<TvEpisode>> = api.info
         .episodeInfo(entryId)

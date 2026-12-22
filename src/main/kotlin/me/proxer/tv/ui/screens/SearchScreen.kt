@@ -39,15 +39,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import me.proxer.app.R
 import me.proxer.tv.TvAnime
 import me.proxer.tv.TvViewModel
+import me.proxer.tv.tvQuantityString
 import me.proxer.tv.ui.components.TvEmptyState
 import me.proxer.tv.ui.components.TvErrorState
 import me.proxer.tv.ui.components.TvFilterChip
@@ -72,6 +76,7 @@ fun SearchScreen(
     val loadingMore by viewModel.isLoadingMore.collectAsState()
     val error by viewModel.error.collectAsState()
     val recentSearches by viewModel.recentSearches.collectAsState()
+    val context = LocalContext.current
 
     val gridState = rememberLazyGridState()
     val searchFieldRequester = remember { FocusRequester() }
@@ -132,10 +137,10 @@ fun SearchScreen(
             .fillMaxSize()
             .padding(horizontal = TvDimens.ScreenHorizontal, vertical = TvDimens.ScreenVertical)
     ) {
-        Text("Suche", style = MaterialTheme.typography.headlineLarge)
+        Text(stringResource(R.string.tv_nav_search), style = MaterialTheme.typography.headlineLarge)
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "Finde Anime nach Titel und starte direkt in die Details.",
+            text = stringResource(R.string.tv_search_subtitle),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -147,7 +152,7 @@ fun SearchScreen(
             TvTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = "Anime-Titel eingeben",
+                placeholder = stringResource(R.string.tv_search_placeholder),
                 modifier = Modifier.weight(1f),
                 focusRequester = searchFieldRequester,
                 onSubmit = { submitSearch() },
@@ -160,7 +165,7 @@ fun SearchScreen(
             )
             Spacer(Modifier.size(14.dp))
             TvPrimaryButton(
-                text = "Suchen",
+                text = stringResource(R.string.tv_search_action),
                 onClick = {
                     if (query.isBlank()) {
                         runCatching { searchFieldRequester.requestFocus() }
@@ -179,7 +184,7 @@ fun SearchScreen(
         if (searchFieldFocused && query.isEmpty()) {
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "OK drücken, um die Bildschirmtastatur zu öffnen.",
+                text = stringResource(R.string.tv_keyboard_hint),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -187,7 +192,7 @@ fun SearchScreen(
         if (query.isBlank() && recentSearches.isNotEmpty()) {
             Spacer(Modifier.height(18.dp))
             Text(
-                text = "ZULETZT GESUCHT",
+                text = stringResource(R.string.tv_search_recent),
                 style = MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
             )
             Spacer(Modifier.height(10.dp))
@@ -206,7 +211,7 @@ fun SearchScreen(
                     )
                 }
                 TvFilterChip(
-                    label = "Verlauf löschen",
+                    label = stringResource(R.string.tv_search_clear_history),
                     selected = false,
                     onClick = {
                         viewModel.clearRecentSearches()
@@ -241,9 +246,9 @@ fun SearchScreen(
             )
             results.isEmpty() -> TvEmptyState(
                 message = if (!hasSearched || query.isBlank()) {
-                    "Gib einen Anime-Titel ein und starte die Suche."
+                    stringResource(R.string.tv_search_prompt)
                 } else {
-                    "Keine Anime für „${query.trim()}“ gefunden."
+                    stringResource(R.string.tv_search_no_results, query.trim())
                 }
             )
             else -> LazyVerticalGrid(
@@ -272,9 +277,17 @@ fun SearchScreen(
                     }
 
                     val subtitle = listOfNotNull(
-                        ratingLabel(anime.rating),
-                        anime.state?.label(),
-                        "${anime.episodeAmount} Folgen".takeIf { anime.episodeAmount > 0 }
+                        ratingLabel(context, anime.rating),
+                        anime.state?.label(context),
+                        if (anime.episodeAmount > 0) {
+                            context.tvQuantityString(
+                                R.plurals.tv_episode_count,
+                                anime.episodeAmount,
+                                anime.episodeAmount
+                            )
+                        } else {
+                            null
+                        }
                     ).joinToString(" · ")
 
                     TvPosterCard(
@@ -307,7 +320,7 @@ fun SearchScreen(
                             )
                             Spacer(Modifier.size(10.dp))
                             Text(
-                                text = "Weitere Ergebnisse werden geladen …",
+                                text = stringResource(R.string.tv_search_loading_more),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

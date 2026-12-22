@@ -1,6 +1,7 @@
 package me.proxer.tv.update
 
 import com.squareup.moshi.Moshi
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -152,24 +153,19 @@ class UpdateLogicTest {
 
     @Test
     fun `formats download sizes in german notation`() {
-        assertEquals("0 B", formatDownloadSize(0L))
-        assertEquals("512 B", formatDownloadSize(512L))
-        assertEquals("1,0 KB", formatDownloadSize(1024L))
-        assertEquals("1,5 KB", formatDownloadSize(1536L))
-        assertEquals("1,0 MB", formatDownloadSize(1024L * 1024L))
-        assertEquals("45,8 MB", formatDownloadSize(48_000_000L))
-        assertEquals("1,0 GB", formatDownloadSize(1024L * 1024L * 1024L))
+        assertEquals("0 B", formatDownloadSize(0L, Locale.GERMANY))
+        assertEquals("512 B", formatDownloadSize(512L, Locale.GERMANY))
+        assertEquals("1,0 KB", formatDownloadSize(1024L, Locale.GERMANY))
+        assertEquals("1,5 KB", formatDownloadSize(1536L, Locale.GERMANY))
+        assertEquals("1,0 MB", formatDownloadSize(1024L * 1024L, Locale.GERMANY))
+        assertEquals("45,8 MB", formatDownloadSize(48_000_000L, Locale.GERMANY))
+        assertEquals("1,0 GB", formatDownloadSize(1024L * 1024L * 1024L, Locale.GERMANY))
     }
 
     @Test
-    fun `formats determinate and indeterminate download progress`() {
-        assertEquals(
-            "12,3 MB / 45,8 MB (27 %)",
-            formatDownloadProgress(DownloadProgress(12_900_000L, 48_000_000L))
-        )
-        assertEquals(
-            "12,3 MB heruntergeladen",
-            formatDownloadProgress(DownloadProgress(12_900_000L, null))
-        )
+    fun `formats download sizes in english notation`() {
+        assertEquals("1.0 KB", formatDownloadSize(1024L, Locale.US))
+        assertEquals("1.5 KB", formatDownloadSize(1536L, Locale.US))
+        assertEquals("45.8 MB", formatDownloadSize(48_000_000L, Locale.US))
     }
 }

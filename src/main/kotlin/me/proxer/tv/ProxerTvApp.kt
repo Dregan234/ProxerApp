@@ -57,8 +57,10 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -136,19 +138,20 @@ fun ProxerTvApp(
     updateRepository: UpdateRepository,
     initialRoute: String? = null
 ) {
-    val factory = remember(api, storage) {
+    val context = LocalContext.current.applicationContext
+    val factory = remember(api, storage, context) {
         object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                TvViewModel(api, storage, aniListApi, aniSkipApi) as T
+                TvViewModel(api, storage, aniListApi, aniSkipApi, context) as T
         }
     }
     val viewModel: TvViewModel = viewModel(factory = factory)
-    val updateFactory = remember(updateRepository) {
+    val updateFactory = remember(updateRepository, context) {
         object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                TvUpdateViewModel(updateRepository) as T
+                TvUpdateViewModel(updateRepository, context) as T
         }
     }
     val updateViewModel: TvUpdateViewModel = viewModel(factory = updateFactory)
@@ -246,14 +249,14 @@ fun ProxerTvApp(
     }
 }
 
-private data class RailDestination(val route: String, val label: String, val icon: ImageVector)
+private data class RailDestination(val route: String, val labelRes: Int, val icon: ImageVector)
 
 private val railDestinations = listOf(
-    RailDestination(HOME_ROUTE, "Start", Icons.Default.Home),
-    RailDestination(SEARCH_ROUTE, "Suche", Icons.Default.Search),
-    RailDestination(AIRING_ROUTE, "Airing", Icons.Default.LiveTv),
-    RailDestination(BOOKMARKS_ROUTE, "Merkliste", Icons.Default.Bookmarks),
-    RailDestination(ACCOUNT_ROUTE, "Konto", Icons.Default.AccountCircle)
+    RailDestination(HOME_ROUTE, R.string.tv_nav_home, Icons.Default.Home),
+    RailDestination(SEARCH_ROUTE, R.string.tv_nav_search, Icons.Default.Search),
+    RailDestination(AIRING_ROUTE, R.string.tv_nav_airing, Icons.Default.LiveTv),
+    RailDestination(BOOKMARKS_ROUTE, R.string.tv_nav_watchlist, Icons.Default.Bookmarks),
+    RailDestination(ACCOUNT_ROUTE, R.string.tv_nav_account, Icons.Default.AccountCircle)
 )
 
 @Composable
@@ -413,7 +416,11 @@ private fun TvRail(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = if (loggedIn) "Angemeldet" else "Gastmodus",
+                            text = if (loggedIn) {
+                                stringResource(R.string.tv_logged_in)
+                            } else {
+                                stringResource(R.string.tv_guest_mode)
+                            },
                             style = MaterialTheme.typography.labelLarge,
                             color = if (loggedIn) {
                                 MaterialTheme.colorScheme.primary
@@ -484,6 +491,7 @@ private fun RailItem(
         MaterialTheme.colorScheme.onSurface
     }
     val contentFocusRestorer = LocalContentFocusRestorer.current
+    val label = stringResource(destination.labelRes)
 
     TvFocusableContainer(
         onClick = onClick,
@@ -510,7 +518,7 @@ private fun RailItem(
         ) {
             Icon(
                 imageVector = destination.icon,
-                contentDescription = destination.label,
+                contentDescription = label,
                 tint = contentColor,
                 modifier = Modifier.size(24.dp)
             )
@@ -522,7 +530,7 @@ private fun RailItem(
                 Row {
                     Spacer(Modifier.width(14.dp))
                     Text(
-                        text = destination.label,
+                        text = label,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                         color = contentColor,
@@ -550,7 +558,7 @@ private fun TvNavHost(
                     navController.navigate(infoRoute(anime.id))
                 },
                 onContinueSelected = { entry ->
-                    if (entry.isLocal && entry.language != null) {
+                    if (entry.language != null) {
                         navController.navigate(watchRoute(entry.entryId, entry.episode, entry.language))
                     } else {
                         navController.navigate(infoRoute(entry.entryId, entry.episode))

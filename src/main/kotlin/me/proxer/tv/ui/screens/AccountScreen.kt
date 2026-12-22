@@ -2,6 +2,7 @@
 
 package me.proxer.tv.ui.screens
 
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,14 +32,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.os.LocaleListCompat
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
 import me.proxer.app.BuildConfig
+import me.proxer.app.R
 import me.proxer.tv.TvViewModel
 import me.proxer.tv.ui.components.TvOutlinedButton
 import me.proxer.tv.ui.components.TvPrimaryButton
@@ -70,6 +74,17 @@ fun AccountScreen(
     val loginButtonRequester = remember { FocusRequester() }
     val logoutRequester = remember { FocusRequester() }
 
+    val activeLanguage = AppCompatDelegate.getApplicationLocales()[0]?.language
+
+    fun applyLanguage(language: String?) {
+        val locales = if (language == null) {
+            LocaleListCompat.getEmptyLocaleList()
+        } else {
+            LocaleListCompat.forLanguageTags(language)
+        }
+        AppCompatDelegate.setApplicationLocales(locales)
+    }
+
     fun submit() {
         loginAttempted = true
         viewModel.login(name, password, secretKey) {}
@@ -98,10 +113,10 @@ fun AccountScreen(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = TvDimens.ScreenHorizontal, vertical = TvDimens.ScreenVertical)
     ) {
-        Text("Konto", style = MaterialTheme.typography.headlineLarge)
+        Text(stringResource(R.string.tv_nav_account), style = MaterialTheme.typography.headlineLarge)
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "Proxer-Konto, Synchronisierung und App-Updates",
+            text = stringResource(R.string.tv_account_subtitle),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -133,55 +148,57 @@ fun AccountScreen(
                     Spacer(Modifier.width(16.dp))
                     Column {
                         Text(
-                            text = if (username.isBlank()) "Angemeldet" else username,
+                            text = if (username.isBlank()) {
+                                stringResource(R.string.tv_logged_in)
+                            } else {
+                                username
+                            },
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "Mit deinem Proxer-Konto verbunden",
+                            text = stringResource(R.string.tv_account_connected),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
                 Text(
-                    text = "Deine Merkliste, dein Verlauf und neue Folgen werden live mit deinem Proxer-Konto " +
-                        "synchronisiert.",
+                    text = stringResource(R.string.tv_account_sync_description),
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 TvOutlinedButton(
-                    text = "Abmelden",
+                    text = stringResource(R.string.tv_sign_out),
                     onClick = viewModel::logout,
                     modifier = Modifier.focusRequester(logoutRequester)
                 )
             } else {
                 Text(
-                    text = "Gastmodus",
+                    text = stringResource(R.string.tv_guest_mode),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = "Suche, Anime-Details und Airing sind ohne Anmeldung verfügbar. Melde dich an, um " +
-                        "deine Merkliste und deinen Verlauf zu synchronisieren.",
+                    text = stringResource(R.string.tv_account_guest_description),
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 if (focusedField != null) {
                     Text(
-                        text = "OK drücken, um die Bildschirmtastatur zu öffnen.",
+                        text = stringResource(R.string.tv_keyboard_hint),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
-                Text("Benutzername", style = MaterialTheme.typography.labelLarge)
+                Text(stringResource(R.string.tv_username), style = MaterialTheme.typography.labelLarge)
                 TvTextField(
                     value = name,
                     onValueChange = { name = it },
-                    placeholder = "Proxer-Benutzername",
+                    placeholder = stringResource(R.string.tv_username_placeholder),
                     modifier = Modifier.fillMaxWidth(),
                     focusRequester = nameRequester,
                     onFocusedChange = { focused ->
@@ -194,11 +211,11 @@ fun AccountScreen(
                     imeAction = ImeAction.Next
                 )
 
-                Text("Passwort", style = MaterialTheme.typography.labelLarge)
+                Text(stringResource(R.string.tv_password), style = MaterialTheme.typography.labelLarge)
                 TvTextField(
                     value = password,
                     onValueChange = { password = it },
-                    placeholder = "Passwort",
+                    placeholder = stringResource(R.string.tv_password),
                     modifier = Modifier.fillMaxWidth(),
                     isPassword = true,
                     focusRequester = passwordRequester,
@@ -215,11 +232,11 @@ fun AccountScreen(
                 )
 
                 if (twoFactorEnabled) {
-                    Text("2FA Secret Key", style = MaterialTheme.typography.labelLarge)
+                    Text(stringResource(R.string.tv_2fa_key), style = MaterialTheme.typography.labelLarge)
                     TvTextField(
                         value = secretKey,
                         onValueChange = { secretKey = it },
-                        placeholder = "Secret Key",
+                        placeholder = stringResource(R.string.tv_2fa_key_placeholder),
                         modifier = Modifier.fillMaxWidth(),
                         keyboardType = KeyboardType.Number,
                         onFocusedChange = { focused ->
@@ -233,7 +250,7 @@ fun AccountScreen(
                         onSubmit = { submit() }
                     )
                     Text(
-                        text = "Bitte gib deinen 2FA Secret Key ein, um die Anmeldung abzuschließen.",
+                        text = stringResource(R.string.tv_2fa_hint),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -252,7 +269,9 @@ fun AccountScreen(
                 }
 
                 TvPrimaryButton(
-                    text = if (loading) "Anmelden …" else "Anmelden",
+                    text = stringResource(
+                        if (loading) R.string.tv_sign_in_loading else R.string.tv_sign_in
+                    ),
                     onClick = { focusFirstMissingFieldOrSubmit() },
                     modifier = Modifier.focusRequester(loginButtonRequester),
                     enabled = !loading
@@ -270,23 +289,58 @@ fun AccountScreen(
                 .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            TvSectionHeader("App & Updates")
+            TvSectionHeader(stringResource(R.string.tv_app_updates))
             Text(
-                text = "Version ${BuildConfig.VERSION_NAME}",
+                text = stringResource(R.string.tv_update_version, BuildConfig.VERSION_NAME),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (updateViewModel.isUpdateCheckEnabled) {
                 TvOutlinedButton(
-                    text = if (isCheckingUpdates) "Wird geprüft …" else "Nach Updates suchen",
+                    text = stringResource(
+                        if (isCheckingUpdates) R.string.tv_checking_updates else R.string.tv_check_for_updates
+                    ),
                     onClick = { if (!isCheckingUpdates) updateViewModel.checkManually() }
                 )
             } else {
                 Text(
-                    text = "Die Updateprüfung ist in Debug-Builds deaktiviert.",
+                    text = stringResource(R.string.tv_updates_disabled_debug),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+
+        Spacer(Modifier.height(24.dp))
+
+        Column(
+            modifier = Modifier
+                .widthIn(max = 640.dp)
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp))
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            TvSectionHeader(stringResource(R.string.tv_language_title))
+            listOf(
+                null to R.string.tv_language_system,
+                "de" to R.string.tv_language_german,
+                "en" to R.string.tv_language_english
+            ).forEach { (language, labelRes) ->
+                val label = stringResource(labelRes)
+                if (activeLanguage == language) {
+                    TvPrimaryButton(
+                        text = label,
+                        onClick = { applyLanguage(language) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    TvOutlinedButton(
+                        text = label,
+                        onClick = { applyLanguage(language) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
 

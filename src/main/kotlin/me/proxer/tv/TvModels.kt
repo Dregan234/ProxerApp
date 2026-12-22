@@ -22,7 +22,8 @@ data class TvBookmark(
     val title: String,
     val episode: Int,
     val language: MediaLanguage,
-    val coverUrl: String
+    val coverUrl: String,
+    val isAvailable: Boolean = true
 )
 
 data class TvEpisode(

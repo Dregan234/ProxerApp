@@ -30,10 +30,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
+import me.proxer.app.R
 import me.proxer.tv.AiringDayFilter
 import me.proxer.tv.AiringSort
 import me.proxer.tv.TvAiringEntry
@@ -69,6 +72,7 @@ fun AiringScreen(
         .getOrDefault(AiringSort.AIR_TIME)
 
     val gridState = rememberLazyGridState()
+    val context = LocalContext.current
     val focusRequesters = remember { mutableMapOf<String, FocusRequester>() }
     var focusedEntryId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingFocusEntryId by remember { mutableStateOf<String?>(null) }
@@ -116,10 +120,10 @@ fun AiringScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("Airing", style = MaterialTheme.typography.headlineLarge)
+                Text(stringResource(R.string.tv_nav_airing), style = MaterialTheme.typography.headlineLarge)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Aktuell ausstrahlende Anime aus dem Proxer-Kalender",
+                    text = stringResource(R.string.tv_airing_subtitle),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -136,7 +140,7 @@ fun AiringScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "TAG",
+                text = stringResource(R.string.tv_airing_day_label),
                 style = MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
             )
             Spacer(Modifier.width(14.dp))
@@ -147,9 +151,9 @@ fun AiringScreen(
                 items(AiringDayFilter.values().size) { index ->
                     val filter = AiringDayFilter.values()[index]
                     val label = when (filter) {
-                        AiringDayFilter.ALL -> "Alle"
-                        AiringDayFilter.TODAY -> "Heute"
-                        else -> filter.day?.shortLabel().orEmpty()
+                        AiringDayFilter.ALL -> stringResource(R.string.tv_filter_all)
+                        AiringDayFilter.TODAY -> stringResource(R.string.tv_filter_today)
+                        else -> filter.day?.shortLabel(context).orEmpty()
                     }
                     TvFilterChip(
                         label = label,
@@ -165,16 +169,16 @@ fun AiringScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "SORTIERUNG",
+                text = stringResource(R.string.tv_airing_sort_label),
                 style = MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
             )
             Spacer(Modifier.width(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AiringSort.values().forEach { sort ->
                     val label = when (sort) {
-                        AiringSort.AIR_TIME -> "Ausstrahlung"
-                        AiringSort.RATING -> "Bewertung"
-                        AiringSort.NAME -> "Name"
+                        AiringSort.AIR_TIME -> stringResource(R.string.tv_sort_air_time)
+                        AiringSort.RATING -> stringResource(R.string.tv_sort_rating)
+                        AiringSort.NAME -> stringResource(R.string.tv_sort_name)
                     }
                     TvFilterChip(
                         label = label,
@@ -197,8 +201,8 @@ fun AiringScreen(
                 message = state.error.orEmpty(),
                 onRetry = { viewModel.loadAiring(force = true) }
             )
-            !hasData && state.isLoaded -> TvEmptyState("Aktuell sind keine Airing-Anime verfügbar.")
-            filtered.isEmpty() -> TvEmptyState("Keine Airing-Anime für diesen Filter.")
+            !hasData && state.isLoaded -> TvEmptyState(stringResource(R.string.tv_airing_empty))
+            filtered.isEmpty() -> TvEmptyState(stringResource(R.string.tv_airing_empty_filter))
             else -> {
                 if (state.error != null) {
                     Row(
@@ -212,7 +216,7 @@ fun AiringScreen(
                             modifier = Modifier.weight(1f)
                         )
                         TvOutlinedButton(
-                            text = "Erneut versuchen",
+                            text = stringResource(R.string.tv_retry),
                             onClick = { viewModel.loadAiring(force = true) }
                         )
                     }
@@ -241,9 +245,9 @@ fun AiringScreen(
 
                         val isToday = entry.airTime.atZone(zoneId).toLocalDate() == today
                         val subtitle = listOfNotNull(
-                            "Folge ${entry.episode}",
-                            "${entry.weekDay.shortLabel()} ${entry.airTime.formatTime()}",
-                            ratingLabel(entry.rating)
+                            stringResource(R.string.tv_episode_number, entry.episode),
+                            "${entry.weekDay.shortLabel(context)} ${entry.airTime.formatTime()}",
+                            ratingLabel(context, entry.rating)
                         ).joinToString(" · ")
 
                         TvPosterCard(
@@ -255,7 +259,11 @@ fun AiringScreen(
                                 .fillMaxWidth()
                                 .focusRequester(requester)
                                 .onFocusChanged { if (it.isFocused) focusedEntryId = entry.entryId },
-                            badge = if (isToday) "Heute" else "Airing",
+                            badge = if (isToday) {
+                                stringResource(R.string.tv_filter_today)
+                            } else {
+                                stringResource(R.string.tv_airing_badge)
+                            },
                             width = 148.dp,
                             fillWidth = true
                         )

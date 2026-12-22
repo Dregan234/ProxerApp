@@ -1,8 +1,10 @@
 package me.proxer.tv
 
+import me.proxer.library.enums.AnimeLanguage
 import me.proxer.library.enums.CalendarDay
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.threeten.bp.Instant
@@ -105,59 +107,150 @@ class AiringLogicTest {
     }
 
     @Test
-    fun `filterContinueWatching hides history entries already covered by bookmark`() {
+    fun `buildContinueWatching shows available bookmark as next episode`() {
         val history = listOf(
-            continueEntry("1", updatedAt = 200L, local = false, episode = 11),
-            continueEntry("2", updatedAt = 150L, local = false, episode = 3)
+            continueEntry("1", updatedAt = 200L, local = false, episode = 11)
         )
 
-        val result = filterContinueWatching(
+        val result = buildContinueWatching(
             local = emptyList(),
             history = history,
-            bookmarkEpisodes = mapOf("1" to 12, "2" to 3)
+            bookmarks = listOf(bookmark("1", episode = 12, language = AnimeLanguage.ENGLISH_SUB))
         )
 
-        assertEquals(listOf("2"), result.map { it.entryId })
+        assertEquals(1, result.size)
+        val entry = result.single()
+        assertEquals(12, entry.episode)
+        assertFalse(entry.isLocal)
+        assertEquals(AnimeLanguage.ENGLISH_SUB, entry.language)
+        assertNull(entry.fraction)
     }
 
     @Test
-    fun `filterContinueWatching hides completed episodes but keeps local in-progress progress`() {
+    fun `buildContinueWatching hides unavailable bookmark and older episodes`() {
         val local = listOf(
-            continueEntry("1", updatedAt = 300L, local = true, episode = 5, fraction = 0.4f),
-            continueEntry("2", updatedAt = 250L, local = true, episode = 7, fraction = 0.2f)
+            continueEntry("1", updatedAt = 300L, local = true, episode = 10, fraction = 0.5f)
         )
         val history = listOf(
-            continueEntry("3", updatedAt = 200L, local = false, episode = 11),
-            continueEntry("4", updatedAt = 100L, local = false, episode = 4)
+            continueEntry("1", updatedAt = 250L, local = false, episode = 10)
         )
 
-        val result = filterContinueWatching(
+        val result = buildContinueWatching(
             local = local,
             history = history,
-            completedEpisodes = setOf(completedEpisodeKey("2", 7), completedEpisodeKey("3", 11)),
-            bookmarkEpisodes = mapOf("1" to 8, "2" to 8, "3" to 12, "4" to 4)
+            bookmarks = listOf(bookmark("1", episode = 11, isAvailable = false))
         )
 
-        // Local progress for an older episode is an active rewatch and stays visible.
-        assertEquals(listOf("1", "4"), result.map { it.entryId })
+        assertTrue(result.isEmpty())
     }
 
     @Test
-    fun `filterContinueWatching drops finished entries and last episodes`() {
+    fun `buildContinueWatching prefers local progress on the bookmarked episode`() {
+        val local = listOf(
+            continueEntry("1", updatedAt = 300L, local = true, episode = 12, fraction = 0.4f)
+        )
+
+        val result = buildContinueWatching(
+            local = local,
+            history = emptyList(),
+            bookmarks = listOf(bookmark("1", episode = 12))
+        )
+
+        assertEquals(1, result.size)
+        assertTrue(result.single().isLocal)
+        assertEquals(0.4f, result.single().fraction)
+    }
+
+    @Test
+    fun `buildContinueWatching replaces local progress behind bookmark with bookmark episode`() {
+        val local = listOf(
+            continueEntry("1", updatedAt = 300L, local = true, episode = 10, fraction = 0.5f)
+        )
+
+        val result = buildContinueWatching(
+            local = local,
+            history = emptyList(),
+            bookmarks = listOf(bookmark("1", episode = 11))
+        )
+
+        assertEquals(11, result.single().episode)
+        assertFalse(result.single().isLocal)
+    }
+
+    @Test
+    fun `buildContinueWatching hides completed entries and keeps history fallback`() {
         val history = listOf(
-            continueEntry("1", updatedAt = 100L, local = false, episode = 12),
-            continueEntry("2", updatedAt = 200L, local = false, episode = 5),
+            continueEntry("1", updatedAt = 100L, local = false, episode = 5),
+            continueEntry("2", updatedAt = 200L, local = false, episode = 3),
             continueEntry("3", updatedAt = 300L, local = false, episode = 1)
         )
 
-        val result = filterContinueWatching(
+        val result = buildContinueWatching(
             local = emptyList(),
             history = history,
-            completedEntries = setOf("3"),
-            episodeAmounts = mapOf("1" to 12, "2" to 24)
+            bookmarks = listOf(bookmark("1", episode = 6, isAvailable = false)),
+            completedEntries = setOf("3")
         )
 
         assertEquals(listOf("2"), result.map { it.entryId })
+    }
+
+    @Test
+    fun `buildContinueWatching keeps final episode progress and bookmark`() {
+        val local = listOf(
+            continueEntry("1", updatedAt = 300L, local = true, episode = 12, fraction = 0.6f)
+        )
+        val history = listOf(
+            continueEntry("2", updatedAt = 200L, local = false, episode = 12)
+        )
+
+        val result = buildContinueWatching(
+            local = local,
+            history = history,
+            bookmarks = listOf(bookmark("3", episode = 12)),
+            episodeAmounts = mapOf("1" to 12, "2" to 12, "3" to 12)
+        )
+
+        assertEquals(listOf("1", "3"), result.map { it.entryId })
+        assertEquals(12, result.first { it.entryId == "3" }.episode)
+    }
+
+    @Test
+    fun `buildContinueWatching orders local progress then bookmarks then history`() {
+        val local = listOf(
+            continueEntry("1", updatedAt = 100L, local = true, episode = 2, fraction = 0.3f)
+        )
+        val history = listOf(
+            continueEntry("2", updatedAt = 500L, local = false, episode = 4),
+            continueEntry("3", updatedAt = 400L, local = false, episode = 6)
+        )
+
+        val result = buildContinueWatching(
+            local = local,
+            history = history,
+            bookmarks = listOf(bookmark("2", episode = 5), bookmark("3", episode = 7))
+        )
+
+        assertEquals(listOf("1", "2", "3"), result.map { it.entryId })
+    }
+
+    @Test
+    fun `buildContinueWatching hides completed episodes`() {
+        val local = listOf(
+            continueEntry("1", updatedAt = 300L, local = true, episode = 7, fraction = 0.2f)
+        )
+        val history = listOf(
+            continueEntry("2", updatedAt = 200L, local = false, episode = 11)
+        )
+
+        val result = buildContinueWatching(
+            local = local,
+            history = history,
+            bookmarks = listOf(bookmark("2", episode = 11)),
+            completedEpisodes = setOf(completedEpisodeKey("1", 7), completedEpisodeKey("2", 11))
+        )
+
+        assertTrue(result.isEmpty())
     }
 
     @Test
@@ -168,6 +261,20 @@ class AiringLogicTest {
         assertEquals(20, merged.size)
         assertEquals("25", merged.first().entryId)
     }
+
+    private fun bookmark(
+        entryId: String,
+        episode: Int,
+        language: AnimeLanguage? = null,
+        isAvailable: Boolean = true
+    ) = ContinueBookmark(
+        entryId = entryId,
+        title = "Anime $entryId",
+        coverUrl = "https://cdn.proxer.me/cover/tmp/$entryId.jpg",
+        episode = episode,
+        language = language,
+        isAvailable = isAvailable
+    )
 
     private fun continueEntry(
         entryId: String,

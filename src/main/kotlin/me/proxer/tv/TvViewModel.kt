@@ -1,5 +1,6 @@
 package me.proxer.tv
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import io.reactivex.Completable
@@ -11,11 +12,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import me.proxer.app.R
 import me.proxer.app.anime.resolver.StreamResolutionResult
 import me.proxer.app.auth.LocalUser
 import me.proxer.app.util.data.LocalWatchProgress
 import me.proxer.app.util.data.StorageHelper
 import me.proxer.app.util.extension.buildSingle
+import me.proxer.app.util.extension.toAnimeLanguage
 import me.proxer.app.util.extension.toLocalSettings
 import me.proxer.app.util.extension.toMediaLanguage
 import me.proxer.library.ProxerApi
@@ -51,10 +54,11 @@ class TvViewModel(
     private val api: ProxerApi,
     val storage: StorageHelper,
     aniListApi: AniListApi,
-    aniSkipApi: AniSkipApi
+    aniSkipApi: AniSkipApi,
+    private val context: Context
 ) : ViewModel() {
 
-    private val repository = TvRepository(api, aniListApi, aniSkipApi)
+    private val repository = TvRepository(api, aniListApi, aniSkipApi, context)
     private val disposables = CompositeDisposable()
     private val knownAnime = mutableMapOf<String, TvAnime>()
     private val pendingBookmarkAdvances = mutableMapOf<String, Int>()
@@ -150,6 +154,8 @@ class TvViewModel(
     val recentSearches: StateFlow<List<String>> = _recentSearches.asStateFlow()
 
     private var loginUsername = ""
+    private var allBookmarks: List<TvBookmark> = emptyList()
+    private var bookmarksRequestId = 0
     private var skipRequestId = 0
     private var skipTimesRetryCount = 0
     private var watchRequestId = 0
@@ -193,7 +199,7 @@ class TvViewModel(
                         _searchResults.value = it.distinctBy { anime -> anime.id }
                         canLoadMore = it.size == TvRepository.PAGE_SIZE
                     },
-                    { _error.value = it.message ?: "Die Suche ist fehlgeschlagen." }
+                    { _error.value = it.message ?: context.tvString(R.string.tv_error_search) }
                 )
         )
     }
@@ -277,7 +283,7 @@ class TvViewModel(
                         _airingEntries.update {
                             it.copy(
                                 isLoading = false,
-                                error = error.message ?: "Airing-Anime konnten nicht geladen werden."
+                                error = error.message ?: context.tvString(R.string.tv_error_airing_load)
                             )
                         }
                         refreshHeroCandidate()
@@ -304,7 +310,7 @@ class TvViewModel(
                         _popularAnime.update {
                             it.copy(
                                 isLoading = false,
-                                error = error.message ?: "Beliebte Anime konnten nicht geladen werden."
+                                error = error.message ?: context.tvString(R.string.tv_error_popular_load)
                             )
                         }
                     }
@@ -331,7 +337,7 @@ class TvViewModel(
                         _topRatedAnime.update {
                             it.copy(
                                 isLoading = false,
-                                error = error.message ?: "Top bewertete Anime konnten nicht geladen werden."
+                                error = error.message ?: context.tvString(R.string.tv_error_top_rated_load)
                             )
                         }
                         refreshHeroCandidate()
@@ -366,7 +372,7 @@ class TvViewModel(
                                 applyContinueWatching(
                                     cached,
                                     if (cached.isEmpty() && storage.getLocalWatchProgress().isEmpty()) {
-                                        error.message ?: "Der Verlauf konnte nicht geladen werden."
+                                        error.message ?: context.tvString(R.string.tv_error_history_load)
                                     } else {
                                         null
                                     }
@@ -384,6 +390,7 @@ class TvViewModel(
 
         val episodeAmounts = (local + history)
             .map { it.entryId }
+            .plus(allBookmarks.map { it.entryId })
             .distinct()
             .mapNotNull { entryId ->
                 val total = knownAnime[entryId]?.episodeAmount?.takeIf { it > 0 }
@@ -393,12 +400,23 @@ class TvViewModel(
             }
             .toMap()
 
-        val merged = filterContinueWatching(
+        val continueBookmarks = allBookmarks.map { bookmark ->
+            ContinueBookmark(
+                entryId = bookmark.entryId,
+                title = bookmark.title,
+                coverUrl = bookmark.coverUrl,
+                episode = bookmark.episode,
+                language = bookmark.language.toAnimeLanguage(),
+                isAvailable = bookmark.isAvailable
+            )
+        }
+
+        val merged = buildContinueWatching(
             local = local,
             history = history,
+            bookmarks = continueBookmarks,
             completedEntries = storage.getCompletedEntries(),
             completedEpisodes = storage.getCompletedEpisodes(),
-            bookmarkEpisodes = _bookmarks.value.associate { it.entryId to it.episode },
             episodeAmounts = episodeAmounts
         )
 
@@ -572,7 +590,7 @@ class TvViewModel(
                     { error ->
                         if (detailEntryId == entryId) {
                             _infoLoading.value = false
-                            _infoError.value = error.message ?: "Informationen konnten nicht geladen werden."
+                            _infoError.value = error.message ?: context.tvString(R.string.tv_error_info_load)
                         }
                     }
                 )
@@ -595,7 +613,7 @@ class TvViewModel(
                     { error ->
                         if (detailEntryId == entryId) {
                             _episodesLoading.value = false
-                            _episodesError.value = error.message ?: "Episoden konnten nicht geladen werden."
+                            _episodesError.value = error.message ?: context.tvString(R.string.tv_error_episodes_load)
                         }
                     }
                 )
@@ -666,36 +684,48 @@ class TvViewModel(
 
     fun loadBookmarks() {
         if (!storage.isLoggedIn) {
+            allBookmarks = emptyList()
             _bookmarks.value = emptyList()
             _bookmarksLoading.value = false
             return
         }
-        if (_bookmarksLoading.value) return
 
+        val requestId = ++bookmarksRequestId
         _bookmarksLoading.value = true
         _bookmarksError.value = null
         disposables.add(
             repository.bookmarks(0)
                 .subscribeOn(Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())
-                .doFinally { _bookmarksLoading.value = false }
+                .doFinally {
+                    if (requestId == bookmarksRequestId) {
+                        _bookmarksLoading.value = false
+                    }
+                }
                 .subscribe(
                     { bookmarks ->
-                        bookmarks.forEach { bookmark ->
-                            if (knownAnime[bookmark.entryId] == null) {
-                                knownAnime[bookmark.entryId] = TvAnime(
-                                    bookmark.entryId,
-                                    bookmark.title,
-                                    0,
-                                    0f,
-                                    bookmark.coverUrl
-                                )
+                        if (requestId == bookmarksRequestId) {
+                            allBookmarks = bookmarks
+                            bookmarks.forEach { bookmark ->
+                                if (knownAnime[bookmark.entryId] == null) {
+                                    knownAnime[bookmark.entryId] = TvAnime(
+                                        bookmark.entryId,
+                                        bookmark.title,
+                                        0,
+                                        0f,
+                                        bookmark.coverUrl
+                                    )
+                                }
                             }
+                            _bookmarks.value = bookmarks.filter { it.isAvailable }
+                            refreshContinueWatching()
                         }
-                        _bookmarks.value = bookmarks
-                        refreshContinueWatching()
                     },
-                    { _bookmarksError.value = it.message ?: "Die Merkliste konnte nicht geladen werden." }
+                    { error ->
+                        if (requestId == bookmarksRequestId) {
+                            _bookmarksError.value = error.message ?: context.tvString(R.string.tv_error_watchlist_load)
+                        }
+                    }
                 )
         )
     }
@@ -736,7 +766,7 @@ class TvViewModel(
     }
 
     fun advanceBookmarkIfNeeded(entryId: String, episode: Int, language: AnimeLanguage) {
-        val bookmark = _bookmarks.value.firstOrNull { it.entryId == entryId } ?: return
+        val bookmark = allBookmarks.firstOrNull { it.entryId == entryId } ?: return
         if (episode <= bookmark.episode || pendingBookmarkAdvances[entryId] ?: 0 >= episode) return
 
         val mediaLanguage = language.toMediaLanguage()
@@ -747,15 +777,8 @@ class TvViewModel(
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(
                     { _ ->
-                        _bookmarks.value = _bookmarks.value.map {
-                            if (it.entryId == entryId) {
-                                it.copy(episode = episode, language = mediaLanguage)
-                            } else {
-                                it
-                            }
-                        }
                         pendingBookmarkAdvances.remove(entryId)
-                        refreshContinueWatching()
+                        loadBookmarks()
                     },
                     { pendingBookmarkAdvances.remove(entryId) }
                 )
@@ -772,7 +795,7 @@ class TvViewModel(
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(
                     { loadBookmarks() },
-                    { _bookmarksError.value = it.message ?: "Der Eintrag konnte nicht gespeichert werden." }
+                    { _bookmarksError.value = it.message ?: context.tvString(R.string.tv_error_watchlist_save) }
                 )
         )
     }
@@ -788,10 +811,11 @@ class TvViewModel(
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(
                     {
+                        allBookmarks = allBookmarks.filterNot { it.id == bookmark.id }
                         _bookmarks.value = _bookmarks.value.filterNot { it.id == bookmark.id }
                         refreshContinueWatching()
                     },
-                    { _bookmarksError.value = it.message ?: "Der Eintrag konnte nicht entfernt werden." }
+                    { _bookmarksError.value = it.message ?: context.tvString(R.string.tv_error_watchlist_delete) }
                 )
         )
     }
@@ -861,7 +885,7 @@ class TvViewModel(
                                     state.copy(
                                         isLoading = false,
                                         sources = emptyList(),
-                                        error = error.message ?: "Keine Quellen verfügbar."
+                                        error = error.message ?: context.tvString(R.string.tv_error_no_sources)
                                     )
                                 } else {
                                     state
@@ -923,7 +947,7 @@ class TvViewModel(
                                 if (state.matches(entryId, episode, language)) {
                                     state.copy(
                                         isLoading = false,
-                                        error = error.message ?: "Die Quelle konnte nicht geöffnet werden."
+                                        error = error.message ?: context.tvString(R.string.tv_error_source_open)
                                     )
                                 } else {
                                     state
@@ -1062,7 +1086,7 @@ class TvViewModel(
                                     episode = nextEpisode,
                                     language = language,
                                     sources = emptyList(),
-                                    error = error.message ?: "Keine Quellen verfügbar."
+                                    error = error.message ?: context.tvString(R.string.tv_error_no_sources)
                                 )
                             )
                         }
@@ -1110,7 +1134,7 @@ class TvViewModel(
                                     episode = nextEpisode,
                                     language = language,
                                     sources = sources,
-                                    error = error.message ?: "Die Quelle konnte nicht geöffnet werden."
+                                    error = error.message ?: context.tvString(R.string.tv_error_source_open)
                                 )
                             )
                         }
@@ -1288,7 +1312,7 @@ class TvViewModel(
 
     fun login(username: String, password: String, secretKey: String, onSuccess: () -> Unit) {
         if (username.isBlank() || password.isBlank()) {
-            _error.value = "Benutzername und Passwort werden benötigt."
+            _error.value = context.tvString(R.string.tv_error_login_credentials)
             return
         }
 
@@ -1325,9 +1349,9 @@ class TvViewModel(
                     {
                         if (it is ProxerException && it.serverErrorType == ServerErrorType.USER_2FA_SECRET_REQUIRED) {
                             _twoFactorEnabled.value = true
-                            _error.value = "Bitte gib deinen 2FA Secret Key ein."
+                            _error.value = context.tvString(R.string.tv_error_login_2fa)
                         } else {
-                            _error.value = it.message ?: "Die Anmeldung ist fehlgeschlagen."
+                            _error.value = it.message ?: context.tvString(R.string.tv_error_login_failed)
                         }
                     }
                 )
@@ -1339,6 +1363,7 @@ class TvViewModel(
         storage.reset()
         _isLoggedIn.value = false
         _username.value = ""
+        allBookmarks = emptyList()
         _bookmarks.value = emptyList()
         _bookmarksError.value = null
         historyCache = emptyList()

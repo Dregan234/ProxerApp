@@ -38,6 +38,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,6 +50,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
+import me.proxer.app.R
 import me.proxer.tv.TvBookmark
 import me.proxer.tv.TvViewModel
 import me.proxer.tv.ui.components.TvCardShape
@@ -123,17 +126,17 @@ fun BookmarksScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("Merkliste", style = MaterialTheme.typography.headlineLarge)
+                Text(stringResource(R.string.tv_watchlist_title), style = MaterialTheme.typography.headlineLarge)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Deine gespeicherten Anime mit der zuletzt markierten Folge",
+                    text = stringResource(R.string.tv_watchlist_subtitle),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             TvIconButton(
                 icon = Icons.Default.Refresh,
-                contentDescription = "Aktualisieren",
+                contentDescription = stringResource(R.string.tv_refresh),
                 onClick = { viewModel.loadBookmarks() },
                 enabled = loggedIn && !loading,
                 modifier = Modifier.focusRequester(refreshRequester)
@@ -142,7 +145,7 @@ fun BookmarksScreen(
         Spacer(Modifier.height(20.dp))
 
         when {
-            !loggedIn -> TvEmptyState("Melde dich im Konto-Bereich an, um deine Merkliste zu sehen.")
+            !loggedIn -> TvEmptyState(stringResource(R.string.tv_watchlist_login_required))
             loading && bookmarks.isEmpty() -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 repeat(4) { TvListRowSkeleton() }
             }
@@ -150,7 +153,7 @@ fun BookmarksScreen(
                 message = error.orEmpty(),
                 onRetry = { viewModel.loadBookmarks() }
             )
-            bookmarks.isEmpty() -> TvEmptyState("Deine Merkliste ist leer.")
+            bookmarks.isEmpty() -> TvEmptyState(stringResource(R.string.tv_watchlist_empty))
             else -> LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -195,10 +198,10 @@ fun BookmarksScreen(
 
     pendingDelete?.let { bookmark ->
         TvConfirmDialog(
-            title = "Aus Merkliste entfernen?",
+            title = stringResource(R.string.tv_watchlist_remove_title),
             message = bookmark.title,
-            confirmLabel = "Entfernen",
-            dismissLabel = "Abbrechen",
+            confirmLabel = stringResource(R.string.tv_watchlist_remove),
+            dismissLabel = stringResource(R.string.tv_cancel),
             onConfirm = {
                 pendingDelete = null
                 viewModel.deleteBookmark(bookmark)
@@ -215,6 +218,7 @@ private fun BookmarkRow(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     TvFocusableContainer(
         onClick = onClick,
         modifier = modifier.fillMaxWidth()
@@ -246,7 +250,11 @@ private fun BookmarkRow(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Folge ${bookmark.episode} · ${bookmark.language.label()}",
+                    text = stringResource(
+                        R.string.tv_episode_language,
+                        bookmark.episode,
+                        bookmark.language.label(context)
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -254,7 +262,7 @@ private fun BookmarkRow(
             Spacer(Modifier.width(12.dp))
             TvIconButton(
                 icon = Icons.Default.Delete,
-                contentDescription = "Aus Merkliste entfernen",
+                contentDescription = stringResource(R.string.tv_watchlist_remove_description),
                 onClick = onDelete
             )
         }

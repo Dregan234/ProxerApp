@@ -5,12 +5,14 @@ import com.squareup.moshi.Moshi
 import io.reactivex.Observable
 import io.reactivex.Single
 import me.proxer.app.BuildConfig
+import me.proxer.app.R
+import me.proxer.tv.tvString
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 
 class UpdateRepository(
-    context: Context,
+    private val context: Context,
     private val client: OkHttpClient,
     moshi: Moshi
 ) {
@@ -69,17 +71,17 @@ class UpdateRepository(
 
     private fun parseRelease(body: String?): GitHubRelease {
         val json = body?.takeIf { it.isNotBlank() }
-            ?: throw UpdateException("Die Antwort des Update-Servers war leer.")
+            ?: throw UpdateException(context.tvString(R.string.tv_update_empty_response))
 
         return releaseAdapter.fromJson(json)
-            ?: throw UpdateException("Die Antwort des Update-Servers konnte nicht gelesen werden.")
+            ?: throw UpdateException(context.tvString(R.string.tv_update_unreadable_response))
     }
 
     private fun evaluateRelease(release: GitHubRelease, force: Boolean): UpdateCheckResult {
         val asset = selectApkAsset(release.assets)
-            ?: throw UpdateException("Kein passendes Update-Paket gefunden.")
+            ?: throw UpdateException(context.tvString(R.string.tv_update_no_matching_package))
         val version = candidateVersion(release)
-            ?: throw UpdateException("Die Version des Updates konnte nicht ermittelt werden.")
+            ?: throw UpdateException(context.tvString(R.string.tv_update_version_unknown))
 
         return when {
             !isNewerVersion(version, currentVersion) -> UpdateCheckResult.UpToDate
@@ -118,7 +120,7 @@ class UpdateRepository(
                         throw UpdateException(httpErrorMessage(response.code))
                     }
 
-                    val body = response.body ?: throw UpdateException("Die Update-Datei ist leer.")
+                    val body = response.body ?: throw UpdateException(context.tvString(R.string.tv_update_empty_file))
                     val totalBytes = body.contentLength().takeIf { it > 0L }
                         ?: update.apkSize.takeIf { it > 0L }
                     var receivedBytes = 0L
@@ -133,7 +135,9 @@ class UpdateRepository(
                             val buffer = ByteArray(DOWNLOAD_BUFFER_SIZE)
 
                             while (true) {
-                                if (emitter.isDisposed) throw UpdateException("Download abgebrochen.")
+                                if (emitter.isDisposed) {
+                                    throw UpdateException(context.tvString(R.string.tv_update_download_cancelled))
+                                }
 
                                 val read = input.read(buffer)
                                 if (read == -1) break
@@ -163,7 +167,7 @@ class UpdateRepository(
                     )
 
                     if (!installer.verifyApk(file, installer.currentVersionCode())) {
-                        throw UpdateException("Die heruntergeladene Datei enthält keine neuere Version.")
+                        throw UpdateException(context.tvString(R.string.tv_update_no_newer_version))
                     }
 
                     preferences.pendingApkPath = file.absolutePath
@@ -208,9 +212,9 @@ class UpdateRepository(
     }
 
     private fun httpErrorMessage(code: Int): String = when (code) {
-        403, 429 -> "GitHub-Anfragelimit erreicht. Bitte versuche es später erneut."
-        404 -> "Keine veröffentlichte Version gefunden."
-        else -> "Der Update-Server antwortete mit Fehler $code."
+        403, 429 -> context.tvString(R.string.tv_update_rate_limited)
+        404 -> context.tvString(R.string.tv_update_no_release)
+        else -> context.tvString(R.string.tv_update_server_error, code)
     }
 
     private companion object {

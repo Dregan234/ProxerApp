@@ -30,7 +30,7 @@ android {
         versionName "$appVersionMajor.$appVersionMinor.$appVersionPatch"
 
         vectorDrawables.useSupportLibrary true
-        resConfigs "de"
+        resConfigs "de", "en"
     }
 
     buildFeatures {

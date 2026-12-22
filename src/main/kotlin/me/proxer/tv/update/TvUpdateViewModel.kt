@@ -1,5 +1,6 @@
 package me.proxer.tv.update
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import io.reactivex.android.schedulers.AndroidSchedulers
 import io.reactivex.disposables.CompositeDisposable
@@ -7,13 +8,16 @@ import io.reactivex.schedulers.Schedulers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import me.proxer.app.R
+import me.proxer.tv.tvString
 import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
 class TvUpdateViewModel(
-    private val repository: UpdateRepository
+    private val repository: UpdateRepository,
+    private val context: Context
 ) : ViewModel() {
 
     private val disposables = CompositeDisposable()
@@ -74,9 +78,9 @@ class TvUpdateViewModel(
                             UpdateCheckResult.UpToDate ->
                                 UpdateUiState.UpToDate(repository.currentVersionName())
                             UpdateCheckResult.Disabled ->
-                                UpdateUiState.Error("Die Updateprüfung ist in Debug-Builds deaktiviert.")
+                                UpdateUiState.Error(context.tvString(R.string.tv_updates_disabled_debug))
                             UpdateCheckResult.NotApplicable ->
-                                UpdateUiState.Error("Die Updateprüfung ist für Play-Store-Installationen deaktiviert.")
+                                UpdateUiState.Error(context.tvString(R.string.tv_update_disabled_play))
                             UpdateCheckResult.Throttled,
                             UpdateCheckResult.Suppressed ->
                                 UpdateUiState.UpToDate(repository.currentVersionName())
@@ -125,8 +129,8 @@ class TvUpdateViewModel(
         _uiState.value = when (repository.installPendingApk()) {
             InstallResult.Started -> UpdateUiState.Idle
             InstallResult.NeedsPermission -> UpdateUiState.PermissionRequired
-            InstallResult.InvalidApk -> UpdateUiState.Error("Die heruntergeladene Update-Datei ist ungültig.")
-            InstallResult.Failed -> UpdateUiState.Error("Der System-Installer konnte nicht geöffnet werden.")
+            InstallResult.InvalidApk -> UpdateUiState.Error(context.tvString(R.string.tv_update_invalid_apk))
+            InstallResult.Failed -> UpdateUiState.Error(context.tvString(R.string.tv_update_installer_failed))
         }
     }
 
@@ -153,11 +157,11 @@ class TvUpdateViewModel(
     }
 
     private fun Throwable.toUserMessage(): String = when (this) {
-        is UpdateException -> message ?: "Das Update ist fehlgeschlagen."
+        is UpdateException -> message ?: context.tvString(R.string.tv_update_failed)
         is UnknownHostException, is ConnectException, is SocketTimeoutException ->
-            "Keine Verbindung zum Update-Server."
-        is IOException -> "Keine Verbindung zum Update-Server."
-        else -> message?.takeIf { it.isNotBlank() } ?: "Das Update ist fehlgeschlagen."
+            context.tvString(R.string.tv_update_no_connection)
+        is IOException -> context.tvString(R.string.tv_update_no_connection)
+        else -> message?.takeIf { it.isNotBlank() } ?: context.tvString(R.string.tv_update_failed)
     }
 
     override fun onCleared() {
