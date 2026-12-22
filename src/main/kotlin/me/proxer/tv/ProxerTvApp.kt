@@ -77,6 +77,7 @@ import me.proxer.library.enums.AnimeLanguage
 import me.proxer.tv.aniskip.AniListApi
 import me.proxer.tv.aniskip.AniSkipApi
 import me.proxer.tv.ui.components.TvCardShape
+import me.proxer.tv.ui.components.TvFocusableContainer
 import me.proxer.tv.ui.screens.AccountScreen
 import me.proxer.tv.ui.screens.AiringScreen
 import me.proxer.tv.ui.screens.BookmarksScreen
@@ -428,27 +429,15 @@ private fun RailItem(
         MaterialTheme.colorScheme.onSurface
     }
 
-    Card(
+    TvFocusableContainer(
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
             .height(54.dp)
             .focusRequester(focusRequester)
             .onFocusChanged { onFocusChanged(it.isFocused) },
-        shape = CardDefaults.shape(shape = TvCardShape),
-        colors = CardDefaults.colors(
-            containerColor = containerColor,
-            contentColor = contentColor,
-            focusedContainerColor = focusedContainerColor,
-            focusedContentColor = contentColor,
-            pressedContainerColor = focusedContainerColor,
-            pressedContentColor = contentColor
-        ),
-        scale = CardDefaults.scale(scale = 1f, focusedScale = 1.03f),
-        border = CardDefaults.border(
-            border = Border.None,
-            focusedBorder = Border(BorderStroke(2.dp, MaterialTheme.colorScheme.primary), shape = TvCardShape)
-        )
+        containerColor = containerColor,
+        focusedContainerColor = focusedContainerColor
     ) {
         Row(
             modifier = Modifier
@@ -474,6 +463,7 @@ private fun RailItem(
                         text = destination.label,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = contentColor,
                         maxLines = 1
                     )
                 }

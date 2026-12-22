@@ -38,6 +38,11 @@ android {
         compose = true
     }
 
+    composeCompiler {
+        reportsDestination = layout.buildDirectory.dir("compose_compiler")
+        metricsDestination = layout.buildDirectory.dir("compose_compiler")
+    }
+
     sourceSets {
         main {
             java.srcDirs += "src/main/kotlin"
@@ -91,8 +96,8 @@ android {
         }
 
         release {
-            minifyEnabled false
-            shrinkResources false
+            minifyEnabled true
+            shrinkResources true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "config/shrinker/shrinker-rules.pro"

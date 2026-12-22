@@ -79,11 +79,13 @@ import me.proxer.tv.TvInfo
 import me.proxer.tv.TvRelatedAnime
 import me.proxer.tv.TvSectionState
 import me.proxer.tv.TvViewModel
+import me.proxer.tv.ui.RecompositionDebug
 import me.proxer.tv.ui.components.TvCardShape
 import me.proxer.tv.ui.components.TvChoiceDialog
 import me.proxer.tv.ui.components.TvEmptyState
 import me.proxer.tv.ui.components.TvEpisodeGridSkeleton
 import me.proxer.tv.ui.components.TvErrorState
+import me.proxer.tv.ui.components.TvFocusableContainer
 import me.proxer.tv.ui.components.TvMessageDialog
 import me.proxer.tv.ui.components.TvOutlinedButton
 import me.proxer.tv.ui.components.TvPosterCard
@@ -128,6 +130,8 @@ fun DetailScreen(
     val loggedIn by viewModel.isLoggedIn.collectAsState()
     val bookmarksError by viewModel.bookmarksError.collectAsState()
 
+    RecompositionDebug.track("Detail")
+
     var tab by rememberSaveable(entryId, focusEpisode) { mutableIntStateOf(if (focusEpisode != null) 1 else 0) }
     var languageChooser by remember { mutableStateOf<TvEpisode?>(null) }
     var dialogMessage by remember { mutableStateOf<String?>(null) }
@@ -155,7 +159,9 @@ fun DetailScreen(
         TvAnime(entryId, it.title, it.episodeAmount, it.rating, coverUrl, it.state, it.genres)
     } ?: knownAnime ?: TvAnime(entryId, "Anime", 0, 0f, coverUrl)
 
-    val localProgressEntries = viewModel.storage.getLocalWatchProgress().filter { it.entryId == entryId }
+    val localProgressEntries = remember(entryId, bookmarks, info, episodes) {
+        viewModel.storage.getLocalWatchProgress().filter { it.entryId == entryId }
+    }
     val localProgress = localProgressEntries.maxByOrNull { it.updatedAt }
     val localLanguage = localProgress?.let { runCatching { AnimeLanguage.valueOf(it.language) }.getOrNull() }
     val localProgressByEpisode = localProgressEntries
@@ -870,28 +876,17 @@ private fun EpisodeTile(
         MaterialTheme.colorScheme.onSurface
     }
     val restingBorder = if (isCurrent) {
-        Border(BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)), shape = TvCardShape)
+        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
     } else {
-        Border.None
+        null
     }
 
-    Card(
+    TvFocusableContainer(
         onClick = onClick,
         modifier = modifier.fillMaxWidth().height(88.dp),
-        shape = CardDefaults.shape(shape = TvCardShape),
-        colors = CardDefaults.colors(
-            containerColor = containerColor,
-            contentColor = contentColor,
-            focusedContainerColor = ProxerSurfaceElevated,
-            focusedContentColor = MaterialTheme.colorScheme.onSurface,
-            pressedContainerColor = ProxerSurfaceElevated,
-            pressedContentColor = MaterialTheme.colorScheme.onSurface
-        ),
-        scale = CardDefaults.scale(scale = 1f, focusedScale = 1.03f),
-        border = CardDefaults.border(
-            border = restingBorder,
-            focusedBorder = Border(BorderStroke(2.dp, MaterialTheme.colorScheme.primary), shape = TvCardShape)
-        )
+        containerColor = containerColor,
+        focusedContainerColor = ProxerSurfaceElevated,
+        border = restingBorder
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Column(
@@ -904,6 +899,7 @@ private fun EpisodeTile(
                         text = "Folge ${episode.number}",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
+                        color = contentColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)

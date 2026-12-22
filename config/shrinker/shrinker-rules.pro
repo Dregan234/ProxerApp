@@ -4,6 +4,15 @@
 # Preserve reflection metadata required by Retrofit and Moshi custom adapters.
 -keepattributes Signature,Exceptions,*Annotation*,InnerClasses,EnclosingMethod
 
+# ProxerLibJava API wrappers are created from ProxerApi and instantiate Retrofit service proxies reflectively.
+-keep class me.proxer.library.ProxerApi { *; }
+-keep class me.proxer.library.ProxerApi$* { *; }
+-keep class me.proxer.library.api.** { *; }
+-keep interface me.proxer.library.api.** { *; }
+-keep class me.proxer.library.entity.** { *; }
+-keep class me.proxer.library.enums.** { *; }
+-keep class me.proxer.library.internal.** { *; }
+
 # Keep custom Moshi adapter methods, including ProxerLibJava's rating adapter.
 -keepclassmembers class * {
     @com.squareup.moshi.FromJson <methods>;
@@ -58,6 +67,7 @@
 -dontwarn java.util.concurrent.Flow$*
 
 # Hawk references Gson through its parser, but Gson is intentionally excluded.
+-dontwarn com.google.gson.**
 # Errorprone annotations are compile-time only.
 -dontwarn com.google.errorprone.annotations.Immutable
 -dontwarn com.google.gson.Gson

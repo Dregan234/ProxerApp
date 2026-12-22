@@ -54,6 +54,7 @@ import me.proxer.tv.ui.components.TvCardShape
 import me.proxer.tv.ui.components.TvConfirmDialog
 import me.proxer.tv.ui.components.TvEmptyState
 import me.proxer.tv.ui.components.TvErrorState
+import me.proxer.tv.ui.components.TvFocusableContainer
 import me.proxer.tv.ui.components.TvIconButton
 import me.proxer.tv.ui.components.TvListRowSkeleton
 import me.proxer.tv.ui.label
@@ -214,21 +215,9 @@ private fun BookmarkRow(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Card(
+    TvFocusableContainer(
         onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
-        shape = CardDefaults.shape(shape = TvCardShape),
-        colors = CardDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-            focusedContentColor = MaterialTheme.colorScheme.onSurface
-        ),
-        scale = CardDefaults.scale(scale = 1f, focusedScale = 1.02f),
-        border = CardDefaults.border(
-            border = Border.None,
-            focusedBorder = Border(BorderStroke(2.dp, MaterialTheme.colorScheme.primary), shape = TvCardShape)
-        )
+        modifier = modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier

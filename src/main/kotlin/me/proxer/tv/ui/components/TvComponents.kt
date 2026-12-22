@@ -11,9 +11,11 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -47,12 +49,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -91,6 +97,7 @@ import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
+import me.proxer.tv.ui.RecompositionDebug
 import me.proxer.tv.ui.theme.ProxerRed
 import me.proxer.tv.ui.theme.ProxerRedLight
 import me.proxer.tv.ui.theme.ProxerSurfaceElevated
@@ -424,6 +431,49 @@ fun TvBadge(
 }
 
 @Composable
+fun TvFocusableContainer(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    shape: Shape = TvCardShape,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceVariant,
+    focusedContainerColor: Color = ProxerSurfaceElevated,
+    border: BorderStroke? = null,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val focused = remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val focusedBorderColor = MaterialTheme.colorScheme.primary
+
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .onFocusChanged { focused.value = it.isFocused }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .drawWithContent {
+                val isFocused = focused.value
+                val outline = shape.createOutline(size, layoutDirection, this)
+
+                drawOutline(outline, color = if (isFocused) focusedContainerColor else containerColor)
+                drawContent()
+
+                val borderStroke = if (isFocused) BorderStroke(2.dp, focusedBorderColor) else border
+                if (borderStroke != null) {
+                    drawOutline(
+                        outline = outline,
+                        brush = borderStroke.brush,
+                        style = Stroke(width = borderStroke.width.toPx() * 2f)
+                    )
+                }
+            },
+        content = content
+    )
+}
+
+@Composable
 fun TvPosterCard(
     title: String,
     imageUrl: String,
@@ -435,28 +485,12 @@ fun TvPosterCard(
     width: Dp = 136.dp,
     fillWidth: Boolean = false
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-
-    Card(
+    RecompositionDebug.track("PosterCard:$title")
+    TvFocusableContainer(
         onClick = onClick,
-        modifier = if (fillWidth) modifier.fillMaxWidth() else modifier.width(width),
-        shape = CardDefaults.shape(shape = TvCardShape),
-        colors = CardDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-            focusedContentColor = MaterialTheme.colorScheme.onSurface,
-            pressedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-            pressedContentColor = MaterialTheme.colorScheme.onSurface
-        ),
-        scale = CardDefaults.scale(scale = 1f, focusedScale = 1.04f),
-        border = CardDefaults.border(
-            border = Border.None,
-            focusedBorder = Border(BorderStroke(2.dp, MaterialTheme.colorScheme.primary), shape = TvCardShape)
-        ),
-        interactionSource = interactionSource
+        modifier = if (fillWidth) modifier.fillMaxWidth() else modifier.width(width)
     ) {
-        Column {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()

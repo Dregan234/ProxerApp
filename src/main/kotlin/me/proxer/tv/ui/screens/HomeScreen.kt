@@ -4,6 +4,7 @@ package me.proxer.tv.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,12 +20,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,8 +46,14 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,9 +61,12 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
+import coil.imageLoader
 import coil.request.ImageRequest
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import me.proxer.tv.HomeHero
 import me.proxer.tv.TvAnime
@@ -60,6 +74,7 @@ import me.proxer.tv.TvBookmark
 import me.proxer.tv.TvContinueEntry
 import me.proxer.tv.TvSectionState
 import me.proxer.tv.TvViewModel
+import me.proxer.tv.ui.RecompositionDebug
 import me.proxer.tv.ui.components.TvCardShape
 import me.proxer.tv.ui.components.TvErrorState
 import me.proxer.tv.ui.components.TvPosterCard
@@ -80,6 +95,7 @@ private const val HOME_REFRESH_KEY = "home_refresh"
 private const val HERO_SECTION_HEIGHT = 312
 private const val HERO_POSTER_WIDTH = 152
 
+@Immutable
 private data class HomeCardItem(
     val key: String,
     val title: String,
@@ -90,6 +106,7 @@ private data class HomeCardItem(
     val onClick: () -> Unit
 )
 
+@Immutable
 private data class HomeRowSpec(
     val key: String,
     val title: String,
@@ -117,91 +134,113 @@ fun HomeScreen(
     val listState = rememberLazyListState()
     val focusRequesters = remember { mutableMapOf<String, FocusRequester>() }
     var focusedKey by rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingFocusKey by remember { mutableStateOf<String?>(null) }
+    var focusedColumn by rememberSaveable { mutableStateOf(0) }
+    val pendingFocusKey = remember { mutableStateOf<String?>(null) }
     var initialFocusPlanned by remember { mutableStateOf(false) }
+    val skeletonFocusRequester = remember { FocusRequester() }
+
+    RecompositionDebug.track("Home")
 
     LaunchedEffect(Unit) {
         viewModel.loadHome()
     }
 
-    val continueItems = continueWatching.data.orEmpty()
-        .distinctBy { it.entryId }
-        .map { entry ->
-            HomeCardItem(
-                key = "continue:${entry.entryId}",
-                title = entry.title,
-                imageUrl = entry.coverUrl,
-                subtitle = buildString {
-                    append("Folge ${entry.episode}")
-                    entry.fraction?.let { append(" · ${(it * 100).toInt()} %") }
-                    entry.language?.let { append(" · ${it.label()}") }
-                },
-                progress = entry.fraction,
-                badge = null,
-                onClick = { onContinueSelected(entry) }
-            )
-        }
-    val popularItems = popular.data.orEmpty().distinctBy { it.id }.map { anime ->
-        anime.toHomeCardItem("popular", onAnimeSelected)
-    }
-    val topItems = topRated.data.orEmpty().distinctBy { it.id }.map { anime ->
-        anime.toHomeCardItem("top", onAnimeSelected)
-    }
-    val airingItems = airing.data.orEmpty().distinctBy { it.entryId }.map { entry ->
-        HomeCardItem(
-            key = "airing:${entry.entryId}",
-            title = entry.title,
-            imageUrl = entry.coverUrl,
-            subtitle = "Folge ${entry.episode} · ${entry.weekDay.shortLabel()} ${entry.airTime.formatTime()}",
-            progress = null,
-            badge = "Airing",
-            onClick = {
-                onAnimeSelected(
-                    TvAnime(
-                        id = entry.entryId,
-                        title = entry.title,
-                        episodeAmount = 0,
-                        rating = entry.rating,
-                        coverUrl = entry.coverUrl,
-                        genres = entry.genres
-                    )
+    val slots = remember(
+        continueWatching,
+        popular,
+        topRated,
+        airing,
+        bookmarks,
+        bookmarksLoading,
+        bookmarksError,
+        loggedIn,
+        onAnimeSelected,
+        onContinueSelected,
+        onBookmarkSelected
+    ) {
+        val continueItems = continueWatching.data.orEmpty()
+            .distinctBy { it.entryId }
+            .map { entry ->
+                HomeCardItem(
+                    key = "continue:${entry.entryId}",
+                    title = entry.title,
+                    imageUrl = entry.coverUrl,
+                    subtitle = buildString {
+                        append("Folge ${entry.episode}")
+                        entry.fraction?.let { append(" · ${(it * 100).toInt()} %") }
+                        entry.language?.let { append(" · ${it.label()}") }
+                    },
+                    progress = entry.fraction,
+                    badge = null,
+                    onClick = { onContinueSelected(entry) }
                 )
             }
-        )
-    }
-    val bookmarkItems = bookmarks.distinctBy { it.id }.map { bookmark ->
-        HomeCardItem(
-            key = "bookmarks:${bookmark.id}",
-            title = bookmark.title,
-            imageUrl = bookmark.coverUrl,
-            subtitle = "Folge ${bookmark.episode} · ${bookmark.language.label()}",
-            progress = null,
-            badge = null,
-            onClick = { onBookmarkSelected(bookmark) }
-        )
-    }
+        val popularItems = popular.data.orEmpty().distinctBy { it.id }.map { anime ->
+            anime.toHomeCardItem("popular", onAnimeSelected)
+        }
+        val topItems = topRated.data.orEmpty().distinctBy { it.id }.map { anime ->
+            anime.toHomeCardItem("top", onAnimeSelected)
+        }
+        val airingItems = airing.data.orEmpty().distinctBy { it.entryId }.map { entry ->
+            HomeCardItem(
+                key = "airing:${entry.entryId}",
+                title = entry.title,
+                imageUrl = entry.coverUrl,
+                subtitle = "Folge ${entry.episode} · ${entry.weekDay.shortLabel()} ${entry.airTime.formatTime()}",
+                progress = null,
+                badge = "Airing",
+                onClick = {
+                    onAnimeSelected(
+                        TvAnime(
+                            id = entry.entryId,
+                            title = entry.title,
+                            episodeAmount = 0,
+                            rating = entry.rating,
+                            coverUrl = entry.coverUrl,
+                            genres = entry.genres
+                        )
+                    )
+                }
+            )
+        }
+        val bookmarkItems = bookmarks.distinctBy { it.id }.map { bookmark ->
+            HomeCardItem(
+                key = "bookmarks:${bookmark.id}",
+                title = bookmark.title,
+                imageUrl = bookmark.coverUrl,
+                subtitle = "Folge ${bookmark.episode} · ${bookmark.language.label()}",
+                progress = null,
+                badge = null,
+                onClick = { onBookmarkSelected(bookmark) }
+            )
+        }
 
-    val continuePending = continueWatching.error == null &&
-        (continueWatching.isLoading || !continueWatching.isLoaded)
-    val popularPending = popular.error == null && (popular.isLoading || !popular.isLoaded)
-    val topPending = topRated.error == null && (topRated.isLoading || !topRated.isLoaded)
-    val airingPending = airing.error == null && (airing.isLoading || !airing.isLoaded)
-    val bookmarksPending = loggedIn && bookmarksError == null && bookmarkItems.isEmpty() && bookmarksLoading
+        val continuePending = continueWatching.error == null &&
+            (continueWatching.isLoading || !continueWatching.isLoaded)
+        val popularPending = popular.error == null && (popular.isLoading || !popular.isLoaded)
+        val topPending = topRated.error == null && (topRated.isLoading || !topRated.isLoaded)
+        val airingPending = airing.error == null && (airing.isLoading || !airing.isLoaded)
+        val bookmarksPending = loggedIn &&
+            bookmarksError == null &&
+            bookmarkItems.isEmpty() &&
+            bookmarksLoading
 
-    val slots = listOf(
-        HomeRowSpec("continue", "Weiter schauen", continueItems, continuePending),
-        HomeRowSpec("popular", "Beliebt", popularItems, popularPending),
-        HomeRowSpec("top", "Top bewertet", topItems, topPending),
-        HomeRowSpec("airing", "Aktuell airing", airingItems, airingPending),
-        HomeRowSpec("bookmarks", "Meine Merkliste", bookmarkItems, bookmarksPending)
-    ).filter { it.items.isNotEmpty() || it.showSkeleton }
+        listOf(
+            HomeRowSpec("continue", "Weiter schauen", continueItems, continuePending),
+            HomeRowSpec("popular", "Beliebt", popularItems, popularPending),
+            HomeRowSpec("top", "Top bewertet", topItems, topPending),
+            HomeRowSpec("airing", "Aktuell airing", airingItems, airingPending),
+            HomeRowSpec("bookmarks", "Meine Merkliste", bookmarkItems, bookmarksPending)
+        ).filter { it.items.isNotEmpty() || it.showSkeleton }
+    }
 
     val sections = listOf(popular, topRated, airing)
-    val mainFinished = sections.any { it.isLoaded || it.error != null }
-    val initialLoading = hero.data == null && !hero.isLoaded && hero.error == null && !mainFinished
+    val heroResolved = hero.data != null || hero.error != null ||
+        ((airing.isLoaded || airing.error != null) && (topRated.isLoaded || topRated.error != null))
+    val initialLoading = hero.data == null && hero.error == null && !heroResolved
     val mainHasData = hero.data != null || sections.any { !it.data.isNullOrEmpty() }
     val allFailed = !mainHasData && sections.all { it.error != null }
-    val focusReady = hero.data != null || mainFinished
+    val focusReady = hero.data != null || heroResolved || allFailed
     val defaultFocusKey = remember(hero.data, slots) {
         when {
             hero.data != null -> HERO_ACTION_KEY
@@ -211,7 +250,7 @@ fun HomeScreen(
 
     LaunchedEffect(focusReady, defaultFocusKey, initialFocusPlanned) {
         if (!initialFocusPlanned && focusReady && defaultFocusKey != null) {
-            pendingFocusKey = focusedKey ?: defaultFocusKey
+            pendingFocusKey.value = focusedKey ?: defaultFocusKey
             initialFocusPlanned = true
         }
     }
@@ -224,15 +263,95 @@ fun HomeScreen(
         heroScrollJob.value = null
     }
 
-    val rowKeys = slots.map { it.key }
-    LaunchedEffect(pendingFocusKey, rowKeys) {
-        val target = pendingFocusKey ?: return@LaunchedEffect
-        if (target == HERO_ACTION_KEY || target == HOME_REFRESH_KEY) return@LaunchedEffect
+    fun focusSlot(targetIndex: Int, preferredColumn: Int) {
+        if (targetIndex < 0) {
+            val heroRequester = focusRequesters[HERO_ACTION_KEY]
+            if (heroRequester != null) {
+                runCatching { heroRequester.requestFocus() }
+            } else {
+                pendingFocusKey.value = HERO_ACTION_KEY
+            }
+            return
+        }
+        if (targetIndex !in slots.indices) return
 
-        val rowKey = target.substringBefore(':')
-        val index = rowKeys.indexOf(rowKey)
-        if (index >= 0) {
-            listState.scrollToItem(index + 1)
+        val slot = slots[targetIndex]
+        if (slot.items.isEmpty()) return
+
+        val column = preferredColumn.coerceIn(0, slot.items.lastIndex)
+        val targetKey = slot.items[column].key
+        val lazyIndex = targetIndex + 1
+        val info = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == lazyIndex }
+        val fullyVisible = info != null &&
+            info.offset >= 0 &&
+            info.offset + info.size <= listState.layoutInfo.viewportEndOffset
+        val requester = focusRequesters[targetKey]
+
+        if (fullyVisible && requester != null) {
+            runCatching { requester.requestFocus() }
+        } else {
+            cancelHeroScroll()
+            pendingFocusKey.value = targetKey
+        }
+    }
+
+    fun moveVertical(direction: Int) {
+        val currentRowKey = focusedKey?.substringBefore(':') ?: return
+        val currentIndex = slots.indexOfFirst { it.key == currentRowKey }
+        if (currentIndex < 0) return
+
+        var targetIndex = currentIndex + direction
+        while (targetIndex in slots.indices && slots[targetIndex].items.isEmpty()) {
+            targetIndex += direction
+        }
+
+        if (targetIndex < 0) {
+            focusSlot(-1, focusedColumn)
+        } else if (targetIndex in slots.indices) {
+            focusSlot(targetIndex, focusedColumn)
+        }
+    }
+
+    fun moveDownFromHero() {
+        val targetIndex = slots.indexOfFirst { it.items.isNotEmpty() }
+        if (targetIndex >= 0) focusSlot(targetIndex, 0)
+    }
+
+    val rowKeys = remember(slots) { slots.map { it.key } }
+    LaunchedEffect(rowKeys) {
+        snapshotFlow { pendingFocusKey.value }.collect { target ->
+            if (target == null || target == HERO_ACTION_KEY || target == HOME_REFRESH_KEY) {
+                return@collect
+            }
+
+            val rowKey = target.substringBefore(':')
+            val index = rowKeys.indexOf(rowKey)
+            if (index >= 0) {
+                listState.scrollToItem(index + 1)
+            }
+        }
+    }
+
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    LaunchedEffect(slots) {
+        snapshotFlow { focusedKey }.collectLatest { key ->
+            val currentIndex = slots.indexOfFirst { it.key == key?.substringBefore(':') }
+            val next = slots.getOrNull(currentIndex + 1) ?: return@collectLatest
+            if (next.items.isEmpty()) return@collectLatest
+
+            val widthPx = with(density) { TvDimens.HomePosterWidth.roundToPx() }
+            val heightPx = (widthPx * 3) / 2
+            val imageLoader = context.imageLoader
+
+            next.items.take(8).forEach { item ->
+                imageLoader.enqueue(
+                    ImageRequest.Builder(context)
+                        .data(item.imageUrl)
+                        .size(widthPx, heightPx)
+                        .build()
+                )
+            }
         }
     }
 
@@ -244,7 +363,7 @@ fun HomeScreen(
         bookmarksLoading
 
     when {
-        initialLoading -> HomeLoadingSkeleton()
+        initialLoading -> HomeLoadingSkeleton(skeletonFocusRequester)
         allFailed -> TvErrorState(
             message = popular.error ?: topRated.error ?: airing.error.orEmpty(),
             onRetry = { viewModel.loadHome(force = true) }
@@ -263,16 +382,21 @@ fun HomeScreen(
                             focusedKey = HERO_ACTION_KEY
                         },
                         pendingFocusKey = pendingFocusKey,
-                        onFocusRequestHandled = { pendingFocusKey = null },
+                        onFocusRequestHandled = { pendingFocusKey.value = null },
                         onDetailsClick = { hero.data?.let { onAnimeSelected(it.anime) } },
                         onDetailsFocused = {
                             cancelHeroScroll()
                             heroScrollJob.value = scope.launch {
                                 delay(120)
-                                listState.animateScrollToItem(0)
+                                if (listState.firstVisibleItemIndex != 0 ||
+                                    listState.firstVisibleItemScrollOffset != 0
+                                ) {
+                                    listState.animateScrollToItem(0)
+                                }
                             }
                         },
-                        onDetailsBlurred = { cancelHeroScroll() }
+                        onDetailsBlurred = { cancelHeroScroll() },
+                        onMoveDown = { moveDownFromHero() }
                     )
                 }
                 items(slots, key = { it.key }) { row ->
@@ -281,11 +405,13 @@ fun HomeScreen(
                             row = row,
                             focusRequesters = focusRequesters,
                             pendingFocusKey = pendingFocusKey,
-                            onFocusRequestHandled = { pendingFocusKey = null },
-                            onFocused = {
-                                focusedKey = it
+                            onFocusRequestHandled = { pendingFocusKey.value = null },
+                            onFocused = { key, column ->
+                                focusedKey = key
+                                focusedColumn = column
                                 cancelHeroScroll()
-                            }
+                            },
+                            onVerticalMove = { direction -> moveVertical(direction) }
                         )
                     } else {
                         HomeSkeletonRow(title = row.title)
@@ -295,12 +421,14 @@ fun HomeScreen(
 
             val refreshRequester = focusRequesters.getOrPut(HOME_REFRESH_KEY) { FocusRequester() }
 
-            LaunchedEffect(pendingFocusKey, hero.data?.anime?.id) {
-                if (pendingFocusKey == HOME_REFRESH_KEY) {
-                    delay(100)
-                    runCatching { refreshRequester.requestFocus() }
-                    pendingFocusKey = null
-                }
+            LaunchedEffect(hero.data?.anime?.id) {
+                snapshotFlow { pendingFocusKey.value }
+                    .filter { it == HOME_REFRESH_KEY }
+                    .collect {
+                        delay(100)
+                        runCatching { refreshRequester.requestFocus() }
+                        pendingFocusKey.value = null
+                    }
             }
 
             TvRefreshButton(
@@ -340,8 +468,17 @@ private fun TvAnime.toHomeCardItem(rowKey: String, onAnimeSelected: (TvAnime) ->
 }
 
 @Composable
-private fun HomeLoadingSkeleton() {
-    Column(modifier = Modifier.fillMaxSize()) {
+private fun HomeLoadingSkeleton(focusRequester: FocusRequester) {
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .focusRequester(focusRequester)
+            .focusable()
+    ) {
         HomeHeroSkeleton()
         Spacer(Modifier.height(24.dp))
         TvSkeletonRow()
@@ -431,11 +568,12 @@ private fun HomeHeroSection(
     state: TvSectionState<HomeHero>,
     focusRequester: FocusRequester,
     onFocused: () -> Unit,
-    pendingFocusKey: String?,
+    pendingFocusKey: State<String?>,
     onFocusRequestHandled: () -> Unit,
     onDetailsClick: () -> Unit,
     onDetailsFocused: () -> Unit,
-    onDetailsBlurred: () -> Unit
+    onDetailsBlurred: () -> Unit,
+    onMoveDown: () -> Unit
 ) {
     val hero = state.data
     if (hero == null) {
@@ -464,12 +602,13 @@ private fun HomeHeroSection(
             .build()
     }
 
-    LaunchedEffect(pendingFocusKey, hero.anime.id) {
-        if (pendingFocusKey == HERO_ACTION_KEY) {
-            delay(100)
-            runCatching { focusRequester.requestFocus() }
-            onFocusRequestHandled()
-        }
+    LaunchedEffect(hero.anime.id) {
+        snapshotFlow { pendingFocusKey.value }
+            .filter { it == HERO_ACTION_KEY }
+            .collect {
+                runCatching { focusRequester.requestFocus() }
+                onFocusRequestHandled()
+            }
     }
 
     Box(
@@ -577,6 +716,14 @@ private fun HomeHeroSection(
                     icon = Icons.Default.Info,
                     modifier = Modifier
                         .focusRequester(focusRequester)
+                        .onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
+                                onMoveDown()
+                                true
+                            } else {
+                                false
+                            }
+                        }
                         .onFocusChanged {
                             if (it.isFocused) {
                                 onFocused()
@@ -607,10 +754,12 @@ private fun HomeHeroSection(
 private fun HomeRowSection(
     row: HomeRowSpec,
     focusRequesters: MutableMap<String, FocusRequester>,
-    pendingFocusKey: String?,
+    pendingFocusKey: State<String?>,
     onFocusRequestHandled: () -> Unit,
-    onFocused: (String) -> Unit
+    onFocused: (String, Int) -> Unit,
+    onVerticalMove: (Int) -> Unit
 ) {
+    RecompositionDebug.track("Row:${row.key}")
     val rowState = rememberLazyListState()
 
     Column(modifier = Modifier.padding(top = 22.dp)) {
@@ -625,15 +774,16 @@ private fun HomeRowSection(
             contentPadding = PaddingValues(horizontal = TvDimens.ScreenHorizontal),
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            items(row.items, key = { it.key }) { item ->
+            itemsIndexed(row.items, key = { _, item -> item.key }) { index, item ->
                 val requester = focusRequesters.getOrPut(item.key) { FocusRequester() }
 
-                LaunchedEffect(pendingFocusKey, item.key) {
-                    if (pendingFocusKey == item.key) {
-                        delay(120)
-                        runCatching { requester.requestFocus() }
-                        onFocusRequestHandled()
-                    }
+                LaunchedEffect(item.key) {
+                    snapshotFlow { pendingFocusKey.value }
+                        .filter { it == item.key }
+                        .collect {
+                            runCatching { requester.requestFocus() }
+                            onFocusRequestHandled()
+                        }
                 }
 
                 TvPosterCard(
@@ -643,7 +793,24 @@ private fun HomeRowSection(
                     onClick = item.onClick,
                     modifier = Modifier
                         .focusRequester(requester)
-                        .onFocusChanged { if (it.isFocused) onFocused(item.key) },
+                        .onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown) {
+                                when (event.key) {
+                                    Key.DirectionDown -> {
+                                        onVerticalMove(1)
+                                        true
+                                    }
+                                    Key.DirectionUp -> {
+                                        onVerticalMove(-1)
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            } else {
+                                false
+                            }
+                        }
+                        .onFocusChanged { if (it.isFocused) onFocused(item.key, index) },
                     progress = item.progress,
                     badge = item.badge,
                     width = TvDimens.HomePosterWidth

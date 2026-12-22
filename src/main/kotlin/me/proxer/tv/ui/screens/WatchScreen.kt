@@ -12,6 +12,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -37,7 +38,9 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -51,6 +54,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -89,6 +94,7 @@ import me.proxer.tv.ui.components.TvCardShape
 import me.proxer.tv.ui.components.TvChoiceDialog
 import me.proxer.tv.ui.components.TvEmptyState
 import me.proxer.tv.ui.components.TvErrorState
+import me.proxer.tv.ui.components.TvFocusableContainer
 import me.proxer.tv.ui.components.TvListRowSkeleton
 import me.proxer.tv.ui.components.TvOutlinedButton
 import me.proxer.tv.ui.components.TvPrimaryButton
@@ -266,21 +272,9 @@ private fun SourceRow(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Card(
+    TvFocusableContainer(
         onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
-        shape = CardDefaults.shape(shape = TvCardShape),
-        colors = CardDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-            focusedContentColor = MaterialTheme.colorScheme.onSurface
-        ),
-        scale = CardDefaults.scale(scale = 1f, focusedScale = 1.02f),
-        border = CardDefaults.border(
-            border = Border.None,
-            focusedBorder = Border(BorderStroke(2.dp, MaterialTheme.colorScheme.primary), shape = TvCardShape)
-        )
+        modifier = modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
@@ -387,13 +381,18 @@ private fun Media3VideoPlayer(
     var controlsVisible by remember { mutableStateOf(false) }
     var controlsHiddenTick by remember { mutableIntStateOf(0) }
     var skipButtonFocused by remember { mutableStateOf(false) }
-    var position by remember { mutableLongStateOf(0L) }
-    var duration by remember { mutableLongStateOf(0L) }
+    val positionState = remember { mutableLongStateOf(0L) }
+    val durationState = remember { mutableLongStateOf(0L) }
     var advancedToNext by remember { mutableStateOf(false) }
     var skipTimesRequested by remember(video.url.toString(), entryId, episode) { mutableStateOf(false) }
     var videoAspectRatio by remember(video.url.toString()) { mutableFloatStateOf(0f) }
-    val activeSkipTime = skipTimes.firstOrNull { time ->
-        position >= time.startTimeMs && position < time.endTimeMs
+    val activeSkipTime by remember(skipTimes) {
+        derivedStateOf {
+            val currentPosition = positionState.longValue
+            skipTimes.firstOrNull { time ->
+                currentPosition >= time.startTimeMs && currentPosition < time.endTimeMs
+            }
+        }
     }
     val activity = remember(context) {
         var current: Context = context
@@ -471,14 +470,17 @@ private fun Media3VideoPlayer(
     LaunchedEffect(player) {
         while (isActive) {
             delay(1_000)
-            position = player.currentPosition
-            duration = player.duration
+            positionState.longValue = player.currentPosition
+            durationState.longValue = player.duration
             if (!skipTimesRequested) {
                 skipTimesRequested = true
-                onLoadSkipTimes((duration / 1_000.0).roundToInt())
+                onLoadSkipTimes((durationState.longValue / 1_000.0).roundToInt())
             }
             if (player.currentPosition >= 30_000L) onProgress(player.currentPosition, player.duration)
-            if (duration > 0L && position >= duration * NEXT_EPISODE_THRESHOLD && !advancedToNext) {
+            if (durationState.longValue > 0L &&
+                positionState.longValue >= durationState.longValue * NEXT_EPISODE_THRESHOLD &&
+                !advancedToNext
+            ) {
                 advancedToNext = true
                 onCompleted()
             }
@@ -672,39 +674,18 @@ private fun Media3VideoPlayer(
                         }
                     }
                     Spacer(Modifier.height(12.dp))
-                    val progress = if (duration > 0L) {
-                        (position / duration.toFloat()).coerceIn(0f, 1f)
-                    } else {
-                        0f
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(5.dp)
-                            .background(Color.White.copy(alpha = 0.22f), RoundedCornerShape(3.dp))
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth(progress)
-                                .background(ProxerRed, RoundedCornerShape(3.dp))
-                        )
-                    }
+                    PlayerProgressBar(
+                        position = positionState,
+                        duration = durationState,
+                        modifier = Modifier.fillMaxWidth().height(5.dp)
+                    )
                     Spacer(Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            text = formatPlaybackPosition(position),
-                            color = Color.White.copy(alpha = 0.85f),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Text(
-                            text = if (duration > 0L) formatPlaybackPosition(duration) else "",
-                            color = Color.White.copy(alpha = 0.85f),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
+                        PlayerTimeText(position = positionState)
+                        PlayerTimeText(position = durationState, hideWhenZero = true)
                     }
                 }
             }
@@ -792,6 +773,46 @@ private fun Media3VideoPlayer(
             )
         }
     }
+}
+
+@Composable
+private fun PlayerProgressBar(
+    position: State<Long>,
+    duration: State<Long>,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val total = duration.value
+        val current = position.value
+        val progress = if (total > 0L) (current / total.toFloat()).coerceIn(0f, 1f) else 0f
+        val radius = CornerRadius(size.height / 2f, size.height / 2f)
+
+        drawRoundRect(color = Color.White.copy(alpha = 0.22f), cornerRadius = radius)
+        if (progress > 0f) {
+            drawRoundRect(
+                color = ProxerRed,
+                size = Size(size.width * progress, size.height),
+                cornerRadius = radius
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayerTimeText(
+    position: State<Long>,
+    modifier: Modifier = Modifier,
+    hideWhenZero: Boolean = false
+) {
+    val value = position.value
+    if (hideWhenZero && value <= 0L) return
+
+    Text(
+        text = formatPlaybackPosition(value),
+        color = Color.White.copy(alpha = 0.85f),
+        style = MaterialTheme.typography.bodyMedium,
+        modifier = modifier
+    )
 }
 
 private fun formatPlaybackPosition(position: Long): String {
