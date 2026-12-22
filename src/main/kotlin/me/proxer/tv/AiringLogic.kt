@@ -65,6 +65,39 @@ fun mergeContinueWatching(
     return (sortedLocal + historyOnly).take(MAX_CONTINUE_WATCHING_ENTRIES)
 }
 
+fun completedEpisodeKey(entryId: String, episode: Int): String = "$entryId:$episode"
+
+/**
+ * Removes finished entries from the continue-watching candidates before merging them.
+ *
+ * Local entries represent active playback progress and are kept as long as the episode itself is not completed.
+ * History entries are additionally dropped when the bookmark (the next episode to watch) has already moved past
+ * them, which covers episodes completed on another device or before the local completion state existed.
+ */
+fun filterContinueWatching(
+    local: List<TvContinueEntry>,
+    history: List<TvContinueEntry>,
+    completedEntries: Set<String> = emptySet(),
+    completedEpisodes: Set<String> = emptySet(),
+    bookmarkEpisodes: Map<String, Int> = emptyMap(),
+    episodeAmounts: Map<String, Int> = emptyMap()
+): List<TvContinueEntry> {
+    fun isFinished(entry: TvContinueEntry): Boolean {
+        if (entry.entryId in completedEntries) return true
+        if (completedEpisodeKey(entry.entryId, entry.episode) in completedEpisodes) return true
+
+        val total = episodeAmounts[entry.entryId]?.takeIf { it > 0 } ?: return false
+        return entry.episode >= total
+    }
+
+    val filteredLocal = local.filterNot(::isFinished)
+    val filteredHistory = history.filterNot { entry ->
+        isFinished(entry) || (bookmarkEpisodes[entry.entryId]?.let { entry.episode < it } == true)
+    }
+
+    return mergeContinueWatching(filteredLocal, filteredHistory)
+}
+
 fun LocalWatchProgress.toTvContinueEntry(coverUrl: String) = TvContinueEntry(
     entryId = entryId,
     title = title,

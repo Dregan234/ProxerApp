@@ -360,10 +360,26 @@ class TvViewModel(
     private fun applyContinueWatching(history: List<TvContinueEntry>, error: String?) {
         val local = storage.getLocalWatchProgress()
             .map { progress -> progress.toTvContinueEntry(ProxerUrls.entryImage(progress.entryId).toString()) }
-            .filterNot { isEntryFinished(it.entryId, it.episode) }
 
-        val merged = mergeContinueWatching(local, history)
-            .filterNot { isEntryFinished(it.entryId, it.episode) }
+        val episodeAmounts = (local + history)
+            .map { it.entryId }
+            .distinct()
+            .mapNotNull { entryId ->
+                val total = knownAnime[entryId]?.episodeAmount?.takeIf { it > 0 }
+                    ?: storage.getEpisodeAmount(entryId)?.takeIf { it > 0 }
+                    ?: return@mapNotNull null
+                entryId to total
+            }
+            .toMap()
+
+        val merged = filterContinueWatching(
+            local = local,
+            history = history,
+            completedEntries = storage.getCompletedEntries(),
+            completedEpisodes = storage.getCompletedEpisodes(),
+            bookmarkEpisodes = _bookmarks.value.associate { it.entryId to it.episode },
+            episodeAmounts = episodeAmounts
+        )
 
         _continueWatching.value = TvSectionState(
             isLoaded = true,
@@ -374,14 +390,10 @@ class TvViewModel(
         enrichHistoryEpisodeAmounts(merged.filter { !it.isLocal })
     }
 
-    private fun isEntryFinished(entryId: String, episode: Int): Boolean {
-        if (entryId in storage.getCompletedEntries()) return true
-
-        val total = knownAnime[entryId]?.episodeAmount?.takeIf { it > 0 }
-            ?: storage.getEpisodeAmount(entryId)?.takeIf { it > 0 }
-            ?: return false
-
-        return episode >= total
+    private fun refreshContinueWatching() {
+        val state = _continueWatching.value
+        if (!state.isLoaded || state.isLoading) return
+        applyContinueWatching(historyCache.orEmpty(), state.error)
     }
 
     private fun enrichHistoryEpisodeAmounts(entries: List<TvContinueEntry>) {
@@ -660,6 +672,7 @@ class TvViewModel(
                             }
                         }
                         _bookmarks.value = bookmarks
+                        refreshContinueWatching()
                     },
                     { _bookmarksError.value = it.message ?: "Die Merkliste konnte nicht geladen werden." }
                 )
@@ -668,22 +681,25 @@ class TvViewModel(
 
     private fun isLastEpisode(entryId: String, episode: Int): Boolean {
         val total = _info.value?.episodeAmount?.takeIf { it > 0 && detailEntryId == entryId }
-            ?: _episodes.value.maxOfOrNull { it.number }?.takeIf { detailEntryId == entryId }
+            ?: _episodes.value.maxOfOrNull { it.number }?.takeIf { detailEntryId == entryId && it > 0 }
+            ?: knownAnime[entryId]?.episodeAmount?.takeIf { it > 0 }
+            ?: storage.getEpisodeAmount(entryId)?.takeIf { it > 0 }
             ?: return false
         return episode >= total
     }
 
     fun handleEpisodeCompleted(entryId: String, episode: Int, language: AnimeLanguage) {
         advanceBookmarkIfNeeded(entryId, episode + 1, language)
+        storage.addCompletedEpisode(entryId, episode)
 
         val lastEpisode = isLastEpisode(entryId, episode)
         if (lastEpisode) {
             storage.removeLocalWatchProgressForEntry(entryId)
             storage.addCompletedEntry(entryId)
-            applyContinueWatching(historyCache.orEmpty(), _continueWatching.value.error)
         } else {
-            clearLocalProgress(entryId, episode, language)
+            storage.removeLocalWatchProgressUpTo(entryId, episode)
         }
+        applyContinueWatching(historyCache.orEmpty(), _continueWatching.value.error)
 
         if (lastEpisode && pendingFinish.add(entryId)) {
             disposables.add(
@@ -718,6 +734,7 @@ class TvViewModel(
                             }
                         }
                         pendingBookmarkAdvances.remove(entryId)
+                        refreshContinueWatching()
                     },
                     { pendingBookmarkAdvances.remove(entryId) }
                 )
@@ -749,7 +766,10 @@ class TvViewModel(
                 .subscribeOn(Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(
-                    { _bookmarks.value = _bookmarks.value.filterNot { it.id == bookmark.id } },
+                    {
+                        _bookmarks.value = _bookmarks.value.filterNot { it.id == bookmark.id }
+                        refreshContinueWatching()
+                    },
                     { _bookmarksError.value = it.message ?: "Der Eintrag konnte nicht entfernt werden." }
                 )
         )
@@ -816,6 +836,7 @@ class TvViewModel(
             ?: "Anime"
 
         storage.removeCompletedEntry(entryId)
+        storage.removeCompletedEpisode(entryId, episode)
         storage.putLocalWatchProgress(
             LocalWatchProgress(
                 entryId = entryId,
@@ -827,11 +848,6 @@ class TvViewModel(
                 updatedAt = now
             )
         )
-        applyContinueWatching(historyCache.orEmpty(), _continueWatching.value.error)
-    }
-
-    private fun clearLocalProgress(entryId: String, episode: Int, language: AnimeLanguage) {
-        storage.removeLocalWatchProgress(entryId, episode, language)
         applyContinueWatching(historyCache.orEmpty(), _continueWatching.value.error)
     }
 

@@ -105,6 +105,62 @@ class AiringLogicTest {
     }
 
     @Test
+    fun `filterContinueWatching hides history entries already covered by bookmark`() {
+        val history = listOf(
+            continueEntry("1", updatedAt = 200L, local = false, episode = 11),
+            continueEntry("2", updatedAt = 150L, local = false, episode = 3)
+        )
+
+        val result = filterContinueWatching(
+            local = emptyList(),
+            history = history,
+            bookmarkEpisodes = mapOf("1" to 12, "2" to 3)
+        )
+
+        assertEquals(listOf("2"), result.map { it.entryId })
+    }
+
+    @Test
+    fun `filterContinueWatching hides completed episodes but keeps local in-progress progress`() {
+        val local = listOf(
+            continueEntry("1", updatedAt = 300L, local = true, episode = 5, fraction = 0.4f),
+            continueEntry("2", updatedAt = 250L, local = true, episode = 7, fraction = 0.2f)
+        )
+        val history = listOf(
+            continueEntry("3", updatedAt = 200L, local = false, episode = 11),
+            continueEntry("4", updatedAt = 100L, local = false, episode = 4)
+        )
+
+        val result = filterContinueWatching(
+            local = local,
+            history = history,
+            completedEpisodes = setOf(completedEpisodeKey("2", 7), completedEpisodeKey("3", 11)),
+            bookmarkEpisodes = mapOf("1" to 8, "2" to 8, "3" to 12, "4" to 4)
+        )
+
+        // Local progress for an older episode is an active rewatch and stays visible.
+        assertEquals(listOf("1", "4"), result.map { it.entryId })
+    }
+
+    @Test
+    fun `filterContinueWatching drops finished entries and last episodes`() {
+        val history = listOf(
+            continueEntry("1", updatedAt = 100L, local = false, episode = 12),
+            continueEntry("2", updatedAt = 200L, local = false, episode = 5),
+            continueEntry("3", updatedAt = 300L, local = false, episode = 1)
+        )
+
+        val result = filterContinueWatching(
+            local = emptyList(),
+            history = history,
+            completedEntries = setOf("3"),
+            episodeAmounts = mapOf("1" to 12, "2" to 24)
+        )
+
+        assertEquals(listOf("2"), result.map { it.entryId })
+    }
+
+    @Test
     fun `mergeContinueWatching caps the number of entries`() {
         val local = (1..25).map { continueEntry("$it", updatedAt = it.toLong(), local = true) }
         val merged = mergeContinueWatching(local, emptyList())

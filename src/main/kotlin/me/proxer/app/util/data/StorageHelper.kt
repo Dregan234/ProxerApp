@@ -44,6 +44,7 @@ class StorageHelper(
         const val RECENT_SEARCHES = "recent_searches"
         const val MAX_RECENT_SEARCHES = 8
         const val COMPLETED_ENTRIES = "completed_entries"
+        const val COMPLETED_EPISODES = "completed_episodes"
         const val EPISODE_AMOUNT_PREFIX = "episode_amount_"
 
         private const val DEFAULT_CHAT_INTERVAL = 10_000L
@@ -239,8 +240,34 @@ class StorageHelper(
         }
     }
 
+    fun removeLocalWatchProgressUpTo(entryId: String, episode: Int) {
+        val updated = getLocalWatchProgress()
+            .filterNot { it.entryId == entryId && it.episode <= episode }
+
+        sharedPreferences.edit {
+            putString(LOCAL_WATCH_PROGRESS, watchProgressAdapter.toJson(updated))
+        }
+    }
+
     fun getCompletedEntries(): Set<String> =
         sharedPreferences.getStringSet(COMPLETED_ENTRIES, emptySet())?.toSet().orEmpty()
+
+    fun getCompletedEpisodes(): Set<String> =
+        sharedPreferences.getStringSet(COMPLETED_EPISODES, emptySet())?.toSet().orEmpty()
+
+    fun addCompletedEpisode(entryId: String, episode: Int) {
+        val current = getCompletedEpisodes().toMutableSet()
+        if (current.add("$entryId:$episode")) {
+            sharedPreferences.edit { putStringSet(COMPLETED_EPISODES, current) }
+        }
+    }
+
+    fun removeCompletedEpisode(entryId: String, episode: Int) {
+        val current = getCompletedEpisodes().toMutableSet()
+        if (current.remove("$entryId:$episode")) {
+            sharedPreferences.edit { putStringSet(COMPLETED_EPISODES, current) }
+        }
+    }
 
     fun addCompletedEntry(entryId: String) {
         val current = getCompletedEntries().toMutableSet()

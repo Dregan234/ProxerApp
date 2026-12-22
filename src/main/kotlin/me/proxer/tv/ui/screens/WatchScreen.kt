@@ -417,11 +417,15 @@ private fun Media3VideoPlayer(
     }
 
     DisposableEffect(player) {
+        var hasPlayed = false
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) {
                     storage.putLastAnimePosition(entryId, episode, language, 0L)
-                    onCompleted()
+                    if (!advancedToNext) {
+                        advancedToNext = true
+                        onCompleted()
+                    }
                 }
             }
 
@@ -440,6 +444,7 @@ private fun Media3VideoPlayer(
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) hasPlayed = true
                 val window = activity?.window ?: return
                 if (isPlaying) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -449,6 +454,7 @@ private fun Media3VideoPlayer(
             }
         }
         if (player.isPlaying) {
+            hasPlayed = true
             activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
         player.addListener(listener)
@@ -458,6 +464,10 @@ private fun Media3VideoPlayer(
             if (lastPosition > 0L && lastDuration > 0L) {
                 if (lastPosition < lastDuration * 0.95) {
                     storage.putLastAnimePosition(entryId, episode, language, lastPosition)
+                }
+                if (hasPlayed && !advancedToNext && lastPosition >= lastDuration * NEXT_EPISODE_THRESHOLD) {
+                    advancedToNext = true
+                    onCompleted()
                 }
                 onProgress(lastPosition, lastDuration)
             }
