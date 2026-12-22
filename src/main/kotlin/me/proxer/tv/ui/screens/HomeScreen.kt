@@ -1,10 +1,16 @@
 @file:Suppress("FunctionNaming")
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 
 package me.proxer.tv.ui.screens
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,20 +23,26 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -46,12 +58,16 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -64,6 +80,7 @@ import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filter
@@ -74,6 +91,7 @@ import me.proxer.tv.TvBookmark
 import me.proxer.tv.TvContinueEntry
 import me.proxer.tv.TvSectionState
 import me.proxer.tv.TvViewModel
+import me.proxer.tv.ui.LocalContentFocusRestorer
 import me.proxer.tv.ui.RecompositionDebug
 import me.proxer.tv.ui.components.TvCardShape
 import me.proxer.tv.ui.components.TvErrorState
@@ -89,11 +107,14 @@ import me.proxer.tv.ui.label
 import me.proxer.tv.ui.ratingLabel
 import me.proxer.tv.ui.shortLabel
 import me.proxer.tv.ui.theme.TvDimens
+import kotlin.math.roundToInt
 
 private const val HERO_ACTION_KEY = "hero_action"
 private const val HOME_REFRESH_KEY = "home_refresh"
 private const val HERO_SECTION_HEIGHT = 312
 private const val HERO_POSTER_WIDTH = 152
+private const val SCROLL_ANIMATION_MS = 180
+private val HomeRowSpacing = 16.dp
 
 @Immutable
 private data class HomeCardItem(
@@ -114,6 +135,12 @@ private data class HomeRowSpec(
     val showSkeleton: Boolean = false
 )
 
+private class HomeNavState {
+    var targetRowIndex: Int? = null
+    var targetColumn: Int = 0
+    var animationJob: Job? = null
+}
+
 @Composable
 fun HomeScreen(
     viewModel: TvViewModel,
@@ -131,13 +158,26 @@ fun HomeScreen(
     val bookmarksError by viewModel.bookmarksError.collectAsState()
     val loggedIn by viewModel.isLoggedIn.collectAsState()
 
-    val listState = rememberLazyListState()
+    val scrollState = rememberScrollState()
     val focusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    val rowStates = remember { mutableMapOf<String, LazyListState>() }
+    val rowOffsets = remember { mutableMapOf<String, Int>() }
+    val rowHeights = remember { mutableMapOf<String, Int>() }
+    val navState = remember { HomeNavState() }
+    var viewportHeight by remember { mutableIntStateOf(0) }
     var focusedKey by rememberSaveable { mutableStateOf<String?>(null) }
     var focusedColumn by rememberSaveable { mutableStateOf(0) }
     val pendingFocusKey = remember { mutableStateOf<String?>(null) }
     var initialFocusPlanned by remember { mutableStateOf(false) }
     val skeletonFocusRequester = remember { FocusRequester() }
+
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val contentFocusRestorer = LocalContentFocusRestorer.current
+    val itemWidthPx = with(density) { TvDimens.HomePosterWidth.roundToPx() }
+    val itemSpacingPx = with(density) { HomeRowSpacing.roundToPx() }
+    val rowPaddingPx = with(density) { TvDimens.ScreenHorizontal.roundToPx() }
+    val heroHeightPx = with(density) { HERO_SECTION_HEIGHT.dp.roundToPx() }
 
     RecompositionDebug.track("Home")
 
@@ -248,110 +288,279 @@ fun HomeScreen(
         }
     }
 
-    LaunchedEffect(focusReady, defaultFocusKey, initialFocusPlanned) {
-        if (!initialFocusPlanned && focusReady && defaultFocusKey != null) {
-            pendingFocusKey.value = focusedKey ?: defaultFocusKey
-            initialFocusPlanned = true
-        }
-    }
-
     val scope = rememberCoroutineScope()
-    val heroScrollJob = remember { mutableStateOf<Job?>(null) }
-
-    fun cancelHeroScroll() {
-        heroScrollJob.value?.cancel()
-        heroScrollJob.value = null
+    val heroVisible by remember(heroHeightPx) {
+        derivedStateOf { scrollState.value < heroHeightPx }
     }
 
-    fun focusSlot(targetIndex: Int, preferredColumn: Int) {
-        if (targetIndex < 0) {
-            val heroRequester = focusRequesters[HERO_ACTION_KEY]
-            if (heroRequester != null) {
-                runCatching { heroRequester.requestFocus() }
-            } else {
+    fun cancelNavAnimation() {
+        navState.animationJob?.cancel()
+        navState.animationJob = null
+        navState.targetRowIndex = null
+    }
+
+    fun prefetchRow(row: HomeRowSpec) {
+        if (row.items.isEmpty()) return
+        val widthPx = itemWidthPx
+        val heightPx = (widthPx * 3) / 2
+        val loader = context.imageLoader
+        row.items.take(8).forEach { item ->
+            loader.enqueue(
+                ImageRequest.Builder(context)
+                    .data(item.imageUrl)
+                    .size(widthPx, heightPx)
+                    .build()
+            )
+        }
+    }
+
+    fun horizontalTarget(rowState: LazyListState, column: Int): Int {
+        val info = rowState.layoutInfo
+        val pitch = itemWidthPx + itemSpacingPx
+        val currentScroll = rowState.firstVisibleItemIndex * pitch + rowState.firstVisibleItemScrollOffset
+        val viewportWidth = info.viewportSize.width
+        if (viewportWidth <= 0) return currentScroll
+
+        val contentViewport = (viewportWidth - rowPaddingPx * 2).coerceAtLeast(1)
+        val itemLeft = column * pitch
+        val itemRight = itemLeft + itemWidthPx
+
+        return when {
+            itemLeft < currentScroll -> itemLeft
+            itemRight > currentScroll + contentViewport -> itemRight - contentViewport
+            else -> currentScroll
+        }.coerceAtLeast(0)
+    }
+
+    fun navigateTo(rowIndex: Int, column: Int) {
+        val isHero = rowIndex < 0
+        navState.animationJob?.cancel()
+        navState.targetRowIndex = if (isHero) -1 else rowIndex
+        navState.targetColumn = if (isHero) 0 else column
+
+        navState.animationJob = scope.launch {
+            if (isHero) {
+                if (scrollState.value != 0) {
+                    scrollState.animateScrollTo(
+                        value = 0,
+                        animationSpec = tween(SCROLL_ANIMATION_MS, easing = FastOutSlowInEasing)
+                    )
+                }
+                navState.targetRowIndex = null
+                pendingFocusKey.value = null
                 pendingFocusKey.value = HERO_ACTION_KEY
+                return@launch
             }
-            return
-        }
-        if (targetIndex !in slots.indices) return
 
-        val slot = slots[targetIndex]
-        if (slot.items.isEmpty()) return
+            val slot = slots.getOrNull(rowIndex) ?: return@launch
+            if (slot.items.isEmpty()) return@launch
 
-        val column = preferredColumn.coerceIn(0, slot.items.lastIndex)
-        val targetKey = slot.items[column].key
-        val lazyIndex = targetIndex + 1
-        val info = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == lazyIndex }
-        val fullyVisible = info != null &&
-            info.offset >= 0 &&
-            info.offset + info.size <= listState.layoutInfo.viewportEndOffset
-        val requester = focusRequesters[targetKey]
+            val targetColumn = column.coerceIn(0, slot.items.lastIndex)
+            val rowState = rowStates[slot.key]
+            val rowTop = rowOffsets[slot.key]
+            val rowHeight = rowHeights[slot.key]
 
-        if (fullyVisible && requester != null) {
-            runCatching { requester.requestFocus() }
-        } else {
-            cancelHeroScroll()
-            pendingFocusKey.value = targetKey
+            if (rowTop != null && rowHeight != null && viewportHeight > 0) {
+                val currentVertical = scrollState.value
+                val targetVertical = when {
+                    rowTop < currentVertical -> rowTop
+                    rowTop + rowHeight > currentVertical + viewportHeight -> rowTop + rowHeight - viewportHeight
+                    else -> currentVertical
+                }.coerceIn(0, scrollState.maxValue)
+
+                val pitch = itemWidthPx + itemSpacingPx
+                val currentHorizontal = rowState?.let {
+                    it.firstVisibleItemIndex * pitch + it.firstVisibleItemScrollOffset
+                } ?: 0
+                val targetHorizontal = rowState?.let { horizontalTarget(it, targetColumn) } ?: currentHorizontal
+
+                coroutineScope {
+                    if (targetVertical != currentVertical) {
+                        launch {
+                            scrollState.animateScrollTo(
+                                value = targetVertical,
+                                animationSpec = tween(SCROLL_ANIMATION_MS, easing = FastOutSlowInEasing)
+                            )
+                        }
+                    }
+                    if (rowState != null && targetHorizontal != currentHorizontal) {
+                        launch {
+                            rowState.animateScrollBy(
+                                (targetHorizontal - currentHorizontal).toFloat(),
+                                tween(SCROLL_ANIMATION_MS, easing = FastOutSlowInEasing)
+                            )
+                        }
+                    }
+                }
+            }
+
+            navState.targetRowIndex = null
+            pendingFocusKey.value = null
+            pendingFocusKey.value = slot.items[targetColumn].key
         }
     }
 
-    fun moveVertical(direction: Int) {
-        val currentRowKey = focusedKey?.substringBefore(':') ?: return
-        val currentIndex = slots.indexOfFirst { it.key == currentRowKey }
-        if (currentIndex < 0) return
+    fun currentTarget(): Pair<Int, Int>? {
+        val pendingRow = navState.targetRowIndex
+        if (pendingRow != null) return pendingRow to navState.targetColumn
 
-        var targetIndex = currentIndex + direction
-        while (targetIndex in slots.indices && slots[targetIndex].items.isEmpty()) {
-            targetIndex += direction
+        val key = focusedKey ?: return null
+        if (key == HERO_ACTION_KEY) return -1 to 0
+        if (key == HOME_REFRESH_KEY) return null
+
+        val rowKey = key.substringBefore(':')
+        val rowIndex = slots.indexOfFirst { it.key == rowKey }
+        if (rowIndex < 0) return null
+        return rowIndex to focusedColumn
+    }
+
+    fun moveVertical(direction: Int): Boolean {
+        val base = currentTarget() ?: return false
+        val rowIndex = base.first
+        val column = base.second
+
+        if (rowIndex < 0) {
+            if (direction < 0) return true
+            val firstRow = slots.indexOfFirst { it.items.isNotEmpty() }
+            if (firstRow < 0) return true
+            prefetchRow(slots[firstRow])
+            navigateTo(firstRow, 0)
+            return true
         }
 
-        if (targetIndex < 0) {
-            focusSlot(-1, focusedColumn)
-        } else if (targetIndex in slots.indices) {
-            focusSlot(targetIndex, focusedColumn)
+        var target = rowIndex + direction
+        while (target in slots.indices && slots[target].items.isEmpty()) {
+            target += direction
         }
+
+        if (target < 0) {
+            navigateTo(-1, 0)
+            return true
+        }
+        if (target !in slots.indices) return true
+
+        prefetchRow(slots[target])
+        navigateTo(target, column)
+        return true
+    }
+
+    fun moveHorizontal(direction: Int): Boolean {
+        val base = currentTarget() ?: return false
+        val rowIndex = base.first
+        val column = base.second
+        if (rowIndex < 0) return false
+
+        val slot = slots.getOrNull(rowIndex) ?: return false
+        if (slot.items.isEmpty()) return false
+
+        val targetColumn = column + direction
+        if (targetColumn < 0) {
+            cancelNavAnimation()
+            return contentFocusRestorer?.focusRail?.invoke() == true
+        }
+        if (targetColumn > slot.items.lastIndex) return true
+
+        prefetchRow(slot)
+        navigateTo(rowIndex, targetColumn)
+        return true
+    }
+
+    fun moveLeftFromHero(): Boolean {
+        cancelNavAnimation()
+        return contentFocusRestorer?.focusRail?.invoke() == true
     }
 
     fun moveDownFromHero() {
-        val targetIndex = slots.indexOfFirst { it.items.isNotEmpty() }
-        if (targetIndex >= 0) focusSlot(targetIndex, 0)
+        val firstRow = slots.indexOfFirst { it.items.isNotEmpty() }
+        if (firstRow >= 0) {
+            prefetchRow(slots[firstRow])
+            navigateTo(firstRow, 0)
+        }
     }
 
-    val rowKeys = remember(slots) { slots.map { it.key } }
-    LaunchedEffect(rowKeys) {
-        snapshotFlow { pendingFocusKey.value }.collect { target ->
-            if (target == null || target == HERO_ACTION_KEY || target == HOME_REFRESH_KEY) {
-                return@collect
+    fun restoreContentFocus(): Boolean {
+        val key = focusedKey ?: return false
+        if (key == HERO_ACTION_KEY) {
+            if (scrollState.value != 0) {
+                cancelNavAnimation()
+                scope.launch {
+                    scrollState.animateScrollTo(
+                        value = 0,
+                        animationSpec = tween(SCROLL_ANIMATION_MS, easing = FastOutSlowInEasing)
+                    )
+                    pendingFocusKey.value = null
+                    pendingFocusKey.value = HERO_ACTION_KEY
+                }
+            } else {
+                pendingFocusKey.value = null
+                pendingFocusKey.value = HERO_ACTION_KEY
             }
+            return true
+        }
+        if (key == HOME_REFRESH_KEY) {
+            focusRequesters[HOME_REFRESH_KEY]?.let { requester ->
+                runCatching { requester.requestFocus() }
+                return true
+            }
+            return false
+        }
 
-            val rowKey = target.substringBefore(':')
-            val index = rowKeys.indexOf(rowKey)
-            if (index >= 0) {
-                listState.scrollToItem(index + 1)
+        val rowKey = key.substringBefore(':')
+        val rowIndex = slots.indexOfFirst { it.key == rowKey }
+        if (rowIndex < 0) return false
+        val column = slots[rowIndex].items.indexOfFirst { it.key == key }.coerceAtLeast(0)
+        val rowState = rowStates[rowKey]
+        val visible = rowState?.layoutInfo?.visibleItemsInfo?.any { it.index == column } == true
+
+        if (visible) {
+            pendingFocusKey.value = null
+            pendingFocusKey.value = key
+        } else {
+            navigateTo(rowIndex, column)
+        }
+        return true
+    }
+
+    SideEffect {
+        contentFocusRestorer?.restore = { restoreContentFocus() }
+    }
+    DisposableEffect(contentFocusRestorer) {
+        onDispose {
+            if (contentFocusRestorer?.restore != null) {
+                contentFocusRestorer?.restore = null
             }
         }
     }
 
-    val context = LocalContext.current
-    val density = LocalDensity.current
+    LaunchedEffect(focusReady, slots) {
+        if (initialFocusPlanned || !focusReady) return@LaunchedEffect
+
+        val saved = focusedKey
+        val savedRowIndex = saved
+            ?.takeIf { it != HERO_ACTION_KEY && it != HOME_REFRESH_KEY }
+            ?.substringBefore(':')
+            ?.let { rowKey -> slots.indexOfFirst { it.key == rowKey } }
+            ?: -1
+
+        if (saved != null && savedRowIndex >= 0) {
+            val column = slots[savedRowIndex].items.indexOfFirst { it.key == saved }.coerceAtLeast(0)
+            delay(32)
+            initialFocusPlanned = true
+            navigateTo(savedRowIndex, column)
+        } else {
+            val target = saved?.takeIf { it == HERO_ACTION_KEY || it == HOME_REFRESH_KEY } ?: defaultFocusKey
+            if (target != null) {
+                pendingFocusKey.value = target
+                initialFocusPlanned = true
+            }
+        }
+    }
+
     LaunchedEffect(slots) {
         snapshotFlow { focusedKey }.collectLatest { key ->
             val currentIndex = slots.indexOfFirst { it.key == key?.substringBefore(':') }
             val next = slots.getOrNull(currentIndex + 1) ?: return@collectLatest
-            if (next.items.isEmpty()) return@collectLatest
-
-            val widthPx = with(density) { TvDimens.HomePosterWidth.roundToPx() }
-            val heightPx = (widthPx * 3) / 2
-            val imageLoader = context.imageLoader
-
-            next.items.take(8).forEach { item ->
-                imageLoader.enqueue(
-                    ImageRequest.Builder(context)
-                        .data(item.imageUrl)
-                        .size(widthPx, heightPx)
-                        .build()
-                )
-            }
+            prefetchRow(next)
         }
     }
 
@@ -368,83 +577,95 @@ fun HomeScreen(
             message = popular.error ?: topRated.error ?: airing.error.orEmpty(),
             onRetry = { viewModel.loadHome(force = true) }
         )
-        else -> Box(modifier = Modifier.fillMaxSize()) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 40.dp)
-            ) {
-                item(key = "hero") {
-                    HomeHeroSection(
-                        state = hero,
-                        focusRequester = focusRequesters.getOrPut(HERO_ACTION_KEY) { FocusRequester() },
-                        onFocused = {
-                            focusedKey = HERO_ACTION_KEY
-                        },
-                        pendingFocusKey = pendingFocusKey,
-                        onFocusRequestHandled = { pendingFocusKey.value = null },
-                        onDetailsClick = { hero.data?.let { onAnimeSelected(it.anime) } },
-                        onDetailsFocused = {
-                            cancelHeroScroll()
-                            heroScrollJob.value = scope.launch {
-                                delay(120)
-                                if (listState.firstVisibleItemIndex != 0 ||
-                                    listState.firstVisibleItemScrollOffset != 0
-                                ) {
-                                    listState.animateScrollToItem(0)
+        else -> {
+            val minimalBringIntoViewSpec = remember { object : BringIntoViewSpec {} }
+            CompositionLocalProvider(LocalBringIntoViewSpec provides minimalBringIntoViewSpec) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onSizeChanged { viewportHeight = it.height }
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(scrollState)
+                    ) {
+                        Box(
+                            modifier = Modifier.graphicsLayer {
+                                alpha = if (heroVisible) 1f else 0f
+                            }
+                        ) {
+                            HomeHeroSection(
+                                state = hero,
+                                focusRequester = focusRequesters.getOrPut(HERO_ACTION_KEY) { FocusRequester() },
+                                onFocused = {
+                                    focusedKey = HERO_ACTION_KEY
+                                    focusedColumn = 0
+                                },
+                                pendingFocusKey = pendingFocusKey,
+                                onFocusRequestHandled = { pendingFocusKey.value = null },
+                                onDetailsClick = { hero.data?.let { onAnimeSelected(it.anime) } },
+                                onMoveDown = { moveDownFromHero() },
+                                onMoveLeft = { moveLeftFromHero() }
+                            )
+                        }
+
+                        slots.forEach { row ->
+                            key(row.key) {
+                                if (row.items.isNotEmpty()) {
+                                    val rowState = rowStates.getOrPut(row.key) { LazyListState() }
+                                    HomeRowSection(
+                                        row = row,
+                                        rowState = rowState,
+                                        pendingFocusKey = pendingFocusKey,
+                                        onPositioned = { top, height ->
+                                            rowOffsets[row.key] = top
+                                            rowHeights[row.key] = height
+                                        },
+                                        onFocusRequestHandled = { pendingFocusKey.value = null },
+                                        onFocused = { key, column ->
+                                            focusedKey = key
+                                            focusedColumn = column
+                                        },
+                                        onVerticalMove = { direction -> moveVertical(direction) },
+                                        onHorizontalMove = { direction -> moveHorizontal(direction) }
+                                    )
+                                } else {
+                                    HomeSkeletonRow(title = row.title)
                                 }
                             }
-                        },
-                        onDetailsBlurred = { cancelHeroScroll() },
-                        onMoveDown = { moveDownFromHero() }
+                        }
+
+                        Spacer(Modifier.height(40.dp))
+                    }
+
+                    val refreshRequester = focusRequesters.getOrPut(HOME_REFRESH_KEY) { FocusRequester() }
+
+                    LaunchedEffect(hero.data?.anime?.id) {
+                        snapshotFlow { pendingFocusKey.value }
+                            .filter { it == HOME_REFRESH_KEY }
+                            .collect {
+                                delay(100)
+                                runCatching { refreshRequester.requestFocus() }
+                                pendingFocusKey.value = null
+                            }
+                    }
+
+                    TvRefreshButton(
+                        refreshing = refreshing,
+                        onClick = { viewModel.loadHome(force = true) },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 16.dp, end = 20.dp)
+                            .focusRequester(refreshRequester)
+                            .onFocusChanged {
+                                if (it.isFocused) {
+                                    focusedKey = HOME_REFRESH_KEY
+                                }
+                            }
                     )
                 }
-                items(slots, key = { it.key }) { row ->
-                    if (row.items.isNotEmpty()) {
-                        HomeRowSection(
-                            row = row,
-                            focusRequesters = focusRequesters,
-                            pendingFocusKey = pendingFocusKey,
-                            onFocusRequestHandled = { pendingFocusKey.value = null },
-                            onFocused = { key, column ->
-                                focusedKey = key
-                                focusedColumn = column
-                                cancelHeroScroll()
-                            },
-                            onVerticalMove = { direction -> moveVertical(direction) }
-                        )
-                    } else {
-                        HomeSkeletonRow(title = row.title)
-                    }
-                }
             }
-
-            val refreshRequester = focusRequesters.getOrPut(HOME_REFRESH_KEY) { FocusRequester() }
-
-            LaunchedEffect(hero.data?.anime?.id) {
-                snapshotFlow { pendingFocusKey.value }
-                    .filter { it == HOME_REFRESH_KEY }
-                    .collect {
-                        delay(100)
-                        runCatching { refreshRequester.requestFocus() }
-                        pendingFocusKey.value = null
-                    }
-            }
-
-            TvRefreshButton(
-                refreshing = refreshing,
-                onClick = { viewModel.loadHome(force = true) },
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 16.dp, end = 20.dp)
-                    .focusRequester(refreshRequester)
-                    .onFocusChanged {
-                        if (it.isFocused) {
-                            focusedKey = HOME_REFRESH_KEY
-                            cancelHeroScroll()
-                        }
-                    }
-            )
         }
     }
 }
@@ -536,7 +757,7 @@ private fun HomeSkeletonRow(title: String) {
                 .fillMaxWidth()
                 .clipToBounds()
                 .padding(horizontal = TvDimens.ScreenHorizontal),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
+            horizontalArrangement = Arrangement.spacedBy(HomeRowSpacing)
         ) {
             repeat(6) {
                 Column(modifier = Modifier.width(TvDimens.HomePosterWidth)) {
@@ -571,9 +792,8 @@ private fun HomeHeroSection(
     pendingFocusKey: State<String?>,
     onFocusRequestHandled: () -> Unit,
     onDetailsClick: () -> Unit,
-    onDetailsFocused: () -> Unit,
-    onDetailsBlurred: () -> Unit,
-    onMoveDown: () -> Unit
+    onMoveDown: () -> Unit,
+    onMoveLeft: () -> Boolean
 ) {
     val hero = state.data
     if (hero == null) {
@@ -717,9 +937,15 @@ private fun HomeHeroSection(
                     modifier = Modifier
                         .focusRequester(focusRequester)
                         .onPreviewKeyEvent { event ->
-                            if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
-                                onMoveDown()
-                                true
+                            if (event.type == KeyEventType.KeyDown) {
+                                when (event.key) {
+                                    Key.DirectionDown -> {
+                                        onMoveDown()
+                                        true
+                                    }
+                                    Key.DirectionLeft -> onMoveLeft()
+                                    else -> false
+                                }
                             } else {
                                 false
                             }
@@ -727,9 +953,6 @@ private fun HomeHeroSection(
                         .onFocusChanged {
                             if (it.isFocused) {
                                 onFocused()
-                                onDetailsFocused()
-                            } else {
-                                onDetailsBlurred()
                             }
                         }
                 )
@@ -753,16 +976,28 @@ private fun HomeHeroSection(
 @Composable
 private fun HomeRowSection(
     row: HomeRowSpec,
-    focusRequesters: MutableMap<String, FocusRequester>,
+    rowState: LazyListState,
     pendingFocusKey: State<String?>,
+    onPositioned: (Int, Int) -> Unit,
     onFocusRequestHandled: () -> Unit,
     onFocused: (String, Int) -> Unit,
-    onVerticalMove: (Int) -> Unit
+    onVerticalMove: (Int) -> Boolean,
+    onHorizontalMove: (Int) -> Boolean
 ) {
     RecompositionDebug.track("Row:${row.key}")
-    val rowState = rememberLazyListState()
+    val focusRequesters = remember { mutableMapOf<String, FocusRequester>() }
 
-    Column(modifier = Modifier.padding(top = 22.dp)) {
+    Column(
+        modifier = Modifier
+            .padding(top = 22.dp)
+            .graphicsLayer()
+            .onGloballyPositioned { coordinates ->
+                onPositioned(
+                    coordinates.positionInParent().y.roundToInt(),
+                    coordinates.size.height
+                )
+            }
+    ) {
         TvSectionHeader(
             title = row.title,
             modifier = Modifier.padding(horizontal = TvDimens.ScreenHorizontal)
@@ -772,7 +1007,7 @@ private fun HomeRowSection(
             state = rowState,
             modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = TvDimens.ScreenHorizontal),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
+            horizontalArrangement = Arrangement.spacedBy(HomeRowSpacing)
         ) {
             itemsIndexed(row.items, key = { _, item -> item.key }) { index, item ->
                 val requester = focusRequesters.getOrPut(item.key) { FocusRequester() }
@@ -796,14 +1031,10 @@ private fun HomeRowSection(
                         .onPreviewKeyEvent { event ->
                             if (event.type == KeyEventType.KeyDown) {
                                 when (event.key) {
-                                    Key.DirectionDown -> {
-                                        onVerticalMove(1)
-                                        true
-                                    }
-                                    Key.DirectionUp -> {
-                                        onVerticalMove(-1)
-                                        true
-                                    }
+                                    Key.DirectionDown -> onVerticalMove(1)
+                                    Key.DirectionUp -> onVerticalMove(-1)
+                                    Key.DirectionLeft -> onHorizontalMove(-1)
+                                    Key.DirectionRight -> onHorizontalMove(1)
                                     else -> false
                                 }
                             } else {
