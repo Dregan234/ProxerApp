@@ -2,7 +2,7 @@ ext {
     // App
     appVersionMajor = 2
     appVersionMinor = 5
-    appVersionPatch = 1
+    appVersionPatch = 2
 
     minSdkVersion = 23
     targetSdkVersion = 36
