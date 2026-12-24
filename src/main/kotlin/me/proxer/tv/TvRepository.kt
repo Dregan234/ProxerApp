@@ -139,28 +139,6 @@ class TvRepository(
                 }
         }
 
-    fun history(): Single<List<TvContinueEntry>> = api.ucp.history()
-        .page(0)
-        .limit(HISTORY_LIMIT)
-        .buildSingle()
-        .map { entries ->
-            entries
-                .filter { it.category == Category.ANIME }
-                .map { entry ->
-                    TvContinueEntry(
-                        entryId = entry.entryId,
-                        title = entry.name,
-                        coverUrl = ProxerUrls.entryImage(entry.entryId).toString(),
-                        episode = entry.episode,
-                        language = null,
-                        positionMs = 0L,
-                        fraction = null,
-                        updatedAt = entry.date.toInstantBP().toEpochMilli(),
-                        isLocal = false
-                    )
-                }
-        }
-
     fun bookmarks(page: Int): Single<List<TvBookmark>> = api.ucp.bookmarks()
         .category(Category.ANIME)
         .filterAvailable(null)
@@ -314,6 +292,5 @@ class TvRepository(
     companion object {
         const val PAGE_SIZE = 30
         const val HOME_LIST_LIMIT = 30
-        const val HISTORY_LIMIT = 30
     }
 }

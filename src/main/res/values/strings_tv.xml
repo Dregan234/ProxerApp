@@ -223,7 +223,6 @@
     <string name="tv_error_airing_load">Could not load airing anime.</string>
     <string name="tv_error_popular_load">Could not load popular anime.</string>
     <string name="tv_error_top_rated_load">Could not load top rated anime.</string>
-    <string name="tv_error_history_load">Could not load history.</string>
     <string name="tv_error_info_load">Could not load information.</string>
     <string name="tv_error_episodes_load">Could not load episodes.</string>
     <string name="tv_error_watchlist_load">Could not load the watchlist.</string>

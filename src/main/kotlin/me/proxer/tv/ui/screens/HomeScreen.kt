@@ -493,6 +493,17 @@ fun HomeScreen(
         }
     }
 
+    fun moveDownFromRefresh(): Boolean {
+        val firstRow = slots.indexOfFirst { it.items.isNotEmpty() }
+        if (firstRow >= 0) {
+            prefetchRow(slots[firstRow])
+            navigateTo(firstRow, 0)
+        } else {
+            navigateTo(-1, 0)
+        }
+        return true
+    }
+
     fun restoreContentFocus(): Boolean {
         val key = focusedKey ?: return false
         if (key == HERO_ACTION_KEY) {
@@ -673,6 +684,18 @@ fun HomeScreen(
                             .align(Alignment.TopEnd)
                             .padding(top = 16.dp, end = 20.dp)
                             .focusRequester(refreshRequester)
+                            .onPreviewKeyEvent { event ->
+                                if (event.type != KeyEventType.KeyDown) {
+                                    false
+                                } else {
+                                    when (event.key) {
+                                        Key.DirectionDown -> moveDownFromRefresh()
+                                        Key.DirectionLeft -> contentFocusRestorer?.focusRail?.invoke() == true
+                                        Key.DirectionUp, Key.DirectionRight -> true
+                                        else -> false
+                                    }
+                                }
+                            }
                             .onFocusChanged {
                                 if (it.isFocused) {
                                     focusedKey = HOME_REFRESH_KEY

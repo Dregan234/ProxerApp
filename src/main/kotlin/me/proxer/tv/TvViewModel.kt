@@ -68,7 +68,6 @@ class TvViewModel(
     private var canLoadMore = true
     private var detailEntryId: String? = null
     private var heroEntryId: String? = null
-    private var historyCache: List<TvContinueEntry>? = null
     private var lastProgressWrite = 0L
     private val historyInfoRequested = mutableSetOf<String>()
 
@@ -347,48 +346,14 @@ class TvViewModel(
     }
 
     fun loadContinueWatching(force: Boolean = false) {
-        when {
-            !storage.isLoggedIn -> {
-                historyCache = emptyList()
-                applyContinueWatching(emptyList(), _continueWatching.value.error)
-            }
-            !force && _continueWatching.value.isLoaded -> {
-                applyContinueWatching(historyCache.orEmpty(), _continueWatching.value.error)
-            }
-            _continueWatching.value.isLoading -> Unit
-            else -> {
-                _continueWatching.update { it.copy(isLoading = true, error = null) }
-                disposables.add(
-                    repository.history()
-                        .subscribeOn(Schedulers.io())
-                        .observeOn(AndroidSchedulers.mainThread())
-                        .subscribe(
-                            { history ->
-                                historyCache = history
-                                applyContinueWatching(history, null)
-                            },
-                            { error ->
-                                val cached = historyCache.orEmpty()
-                                applyContinueWatching(
-                                    cached,
-                                    if (cached.isEmpty() && storage.getLocalWatchProgress().isEmpty()) {
-                                        error.message ?: context.tvString(R.string.tv_error_history_load)
-                                    } else {
-                                        null
-                                    }
-                                )
-                            }
-                        )
-                )
-            }
-        }
+        applyContinueWatching()
     }
 
-    private fun applyContinueWatching(history: List<TvContinueEntry>, error: String?) {
+    private fun applyContinueWatching() {
         val local = storage.getLocalWatchProgress()
             .map { progress -> progress.toTvContinueEntry(ProxerUrls.entryImage(progress.entryId).toString()) }
 
-        val episodeAmounts = (local + history)
+        val episodeAmounts = local
             .map { it.entryId }
             .plus(allBookmarks.map { it.entryId })
             .distinct()
@@ -413,7 +378,6 @@ class TvViewModel(
 
         val merged = buildContinueWatching(
             local = local,
-            history = history,
             bookmarks = continueBookmarks,
             completedEntries = storage.getCompletedEntries(),
             completedEpisodes = storage.getCompletedEpisodes(),
@@ -422,20 +386,17 @@ class TvViewModel(
 
         _continueWatching.value = TvSectionState(
             isLoaded = true,
-            data = merged,
-            error = error
+            data = merged
         )
 
-        enrichHistoryEpisodeAmounts(merged.filter { !it.isLocal })
+        enrichContinueWatchingEpisodeAmounts(merged.filter { !it.isLocal })
     }
 
     private fun refreshContinueWatching() {
-        val state = _continueWatching.value
-        if (!state.isLoaded || state.isLoading) return
-        applyContinueWatching(historyCache.orEmpty(), state.error)
+        applyContinueWatching()
     }
 
-    private fun enrichHistoryEpisodeAmounts(entries: List<TvContinueEntry>) {
+    private fun enrichContinueWatchingEpisodeAmounts(entries: List<TvContinueEntry>) {
         val unknownIds = entries
             .map { it.entryId }
             .distinct()
@@ -477,7 +438,7 @@ class TvViewModel(
                                 knownAnime[entryId] = updated
                             }
                         }
-                        applyContinueWatching(historyCache.orEmpty(), _continueWatching.value.error)
+                        applyContinueWatching()
                     },
                     { }
                 )
@@ -750,7 +711,7 @@ class TvViewModel(
         } else {
             storage.removeLocalWatchProgressUpTo(entryId, episode)
         }
-        applyContinueWatching(historyCache.orEmpty(), _continueWatching.value.error)
+        applyContinueWatching()
 
         if (lastEpisode && pendingFinish.add(entryId)) {
             disposables.add(
@@ -1218,7 +1179,7 @@ class TvViewModel(
                 updatedAt = now
             )
         )
-        applyContinueWatching(historyCache.orEmpty(), _continueWatching.value.error)
+        applyContinueWatching()
     }
 
     // endregion
@@ -1366,7 +1327,6 @@ class TvViewModel(
         allBookmarks = emptyList()
         _bookmarks.value = emptyList()
         _bookmarksError.value = null
-        historyCache = emptyList()
         _continueWatching.value = TvSectionState(isLoaded = true, data = emptyList())
     }
 

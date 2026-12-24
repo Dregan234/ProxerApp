@@ -223,7 +223,6 @@
     <string name="tv_error_airing_load">Airing-Anime konnten nicht geladen werden.</string>
     <string name="tv_error_popular_load">Beliebte Anime konnten nicht geladen werden.</string>
     <string name="tv_error_top_rated_load">Top bewertete Anime konnten nicht geladen werden.</string>
-    <string name="tv_error_history_load">Der Verlauf konnte nicht geladen werden.</string>
     <string name="tv_error_info_load">Informationen konnten nicht geladen werden.</string>
     <string name="tv_error_episodes_load">Episoden konnten nicht geladen werden.</string>
     <string name="tv_error_watchlist_load">Die Merkliste konnte nicht geladen werden.</string>

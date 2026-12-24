@@ -86,35 +86,9 @@ class AiringLogicTest {
     }
 
     @Test
-    fun `mergeContinueWatching prefers local progress and drops duplicate history entries`() {
-        val local = listOf(
-            continueEntry("1", updatedAt = 100L, local = true, episode = 4, fraction = 0.5f),
-            continueEntry("2", updatedAt = 300L, local = true, episode = 1, fraction = 0.1f)
-        )
-        val history = listOf(
-            continueEntry("1", updatedAt = 999L, local = false, episode = 2),
-            continueEntry("3", updatedAt = 200L, local = false, episode = 7),
-            continueEntry("4", updatedAt = 50L, local = false, episode = 1)
-        )
-
-        val merged = mergeContinueWatching(local, history)
-
-        assertEquals(listOf("2", "1", "3", "4"), merged.map { it.entryId })
-        val first = merged.first { it.entryId == "1" }
-        assertTrue(first.isLocal)
-        assertEquals(4, first.episode)
-        assertFalse(merged.first { it.entryId == "3" }.isLocal)
-    }
-
-    @Test
     fun `buildContinueWatching shows available bookmark as next episode`() {
-        val history = listOf(
-            continueEntry("1", updatedAt = 200L, local = false, episode = 11)
-        )
-
         val result = buildContinueWatching(
             local = emptyList(),
-            history = history,
             bookmarks = listOf(bookmark("1", episode = 12, language = AnimeLanguage.ENGLISH_SUB))
         )
 
@@ -127,18 +101,29 @@ class AiringLogicTest {
     }
 
     @Test
-    fun `buildContinueWatching hides unavailable bookmark and older episodes`() {
+    fun `buildContinueWatching hides unavailable bookmark and older local progress`() {
         val local = listOf(
             continueEntry("1", updatedAt = 300L, local = true, episode = 10, fraction = 0.5f)
-        )
-        val history = listOf(
-            continueEntry("1", updatedAt = 250L, local = false, episode = 10)
         )
 
         val result = buildContinueWatching(
             local = local,
-            history = history,
             bookmarks = listOf(bookmark("1", episode = 11, isAvailable = false))
+        )
+
+        assertTrue(result.isEmpty())
+    }
+
+    @Test
+    fun `buildContinueWatching does not show anime removed from watchlist`() {
+        val local = listOf(
+            continueEntry("1", updatedAt = 300L, local = true, episode = 10, fraction = 0.5f)
+        )
+
+        val result = buildContinueWatching(
+            local = local,
+            bookmarks = emptyList(),
+            completedEntries = setOf("1")
         )
 
         assertTrue(result.isEmpty())
@@ -152,7 +137,6 @@ class AiringLogicTest {
 
         val result = buildContinueWatching(
             local = local,
-            history = emptyList(),
             bookmarks = listOf(bookmark("1", episode = 12))
         )
 
@@ -169,7 +153,6 @@ class AiringLogicTest {
 
         val result = buildContinueWatching(
             local = local,
-            history = emptyList(),
             bookmarks = listOf(bookmark("1", episode = 11))
         )
 
@@ -178,21 +161,18 @@ class AiringLogicTest {
     }
 
     @Test
-    fun `buildContinueWatching hides completed entries and keeps history fallback`() {
-        val history = listOf(
-            continueEntry("1", updatedAt = 100L, local = false, episode = 5),
-            continueEntry("2", updatedAt = 200L, local = false, episode = 3),
-            continueEntry("3", updatedAt = 300L, local = false, episode = 1)
+    fun `buildContinueWatching hides completed entries`() {
+        val local = listOf(
+            continueEntry("1", updatedAt = 100L, local = true, episode = 5, fraction = 0.3f)
         )
 
         val result = buildContinueWatching(
-            local = emptyList(),
-            history = history,
-            bookmarks = listOf(bookmark("1", episode = 6, isAvailable = false)),
-            completedEntries = setOf("3")
+            local = local,
+            bookmarks = listOf(bookmark("2", episode = 3)),
+            completedEntries = setOf("1", "2")
         )
 
-        assertEquals(listOf("2"), result.map { it.entryId })
+        assertTrue(result.isEmpty())
     }
 
     @Test
@@ -200,15 +180,11 @@ class AiringLogicTest {
         val local = listOf(
             continueEntry("1", updatedAt = 300L, local = true, episode = 12, fraction = 0.6f)
         )
-        val history = listOf(
-            continueEntry("2", updatedAt = 200L, local = false, episode = 12)
-        )
 
         val result = buildContinueWatching(
             local = local,
-            history = history,
             bookmarks = listOf(bookmark("3", episode = 12)),
-            episodeAmounts = mapOf("1" to 12, "2" to 12, "3" to 12)
+            episodeAmounts = mapOf("1" to 12, "3" to 12)
         )
 
         assertEquals(listOf("1", "3"), result.map { it.entryId })
@@ -216,18 +192,13 @@ class AiringLogicTest {
     }
 
     @Test
-    fun `buildContinueWatching orders local progress then bookmarks then history`() {
+    fun `buildContinueWatching orders local progress before bookmarks`() {
         val local = listOf(
             continueEntry("1", updatedAt = 100L, local = true, episode = 2, fraction = 0.3f)
-        )
-        val history = listOf(
-            continueEntry("2", updatedAt = 500L, local = false, episode = 4),
-            continueEntry("3", updatedAt = 400L, local = false, episode = 6)
         )
 
         val result = buildContinueWatching(
             local = local,
-            history = history,
             bookmarks = listOf(bookmark("2", episode = 5), bookmark("3", episode = 7))
         )
 
@@ -239,13 +210,9 @@ class AiringLogicTest {
         val local = listOf(
             continueEntry("1", updatedAt = 300L, local = true, episode = 7, fraction = 0.2f)
         )
-        val history = listOf(
-            continueEntry("2", updatedAt = 200L, local = false, episode = 11)
-        )
 
         val result = buildContinueWatching(
             local = local,
-            history = history,
             bookmarks = listOf(bookmark("2", episode = 11)),
             completedEpisodes = setOf(completedEpisodeKey("1", 7), completedEpisodeKey("2", 11))
         )
@@ -254,12 +221,12 @@ class AiringLogicTest {
     }
 
     @Test
-    fun `mergeContinueWatching caps the number of entries`() {
+    fun `buildContinueWatching caps the number of entries`() {
         val local = (1..25).map { continueEntry("$it", updatedAt = it.toLong(), local = true) }
-        val merged = mergeContinueWatching(local, emptyList())
+        val result = buildContinueWatching(local = local, bookmarks = emptyList())
 
-        assertEquals(20, merged.size)
-        assertEquals("25", merged.first().entryId)
+        assertEquals(20, result.size)
+        assertEquals("25", result.first().entryId)
     }
 
     private fun bookmark(
