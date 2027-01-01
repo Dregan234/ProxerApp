@@ -77,18 +77,25 @@ fun TvSkeletonPosterCard(
             shape = RoundedCornerShape(12.dp),
             brush = brush
         )
-        Spacer(Modifier.height(10.dp))
-        TvSkeletonBox(
-            modifier = Modifier.fillMaxWidth(0.86f).height(14.dp),
-            shape = RoundedCornerShape(5.dp),
-            brush = brush
-        )
-        Spacer(Modifier.height(7.dp))
-        TvSkeletonBox(
-            modifier = Modifier.fillMaxWidth(0.55f).height(12.dp),
-            shape = RoundedCornerShape(5.dp),
-            brush = brush
-        )
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp)) {
+            TvSkeletonBox(
+                modifier = Modifier.fillMaxWidth(0.86f).height(14.dp),
+                shape = RoundedCornerShape(5.dp),
+                brush = brush
+            )
+            Spacer(Modifier.height(6.dp))
+            TvSkeletonBox(
+                modifier = Modifier.fillMaxWidth(0.55f).height(14.dp),
+                shape = RoundedCornerShape(5.dp),
+                brush = brush
+            )
+            Spacer(Modifier.height(8.dp))
+            TvSkeletonBox(
+                modifier = Modifier.fillMaxWidth(0.5f).height(12.dp),
+                shape = RoundedCornerShape(5.dp),
+                brush = brush
+            )
+        }
     }
 }
 

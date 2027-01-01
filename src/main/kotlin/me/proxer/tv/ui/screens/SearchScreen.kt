@@ -63,7 +63,7 @@ import me.proxer.tv.ui.label
 import me.proxer.tv.ui.ratingLabel
 import me.proxer.tv.ui.theme.TvDimens
 
-private const val SEARCH_GRID_COLUMNS = 4
+private const val SEARCH_GRID_COLUMNS = 5
 
 @Composable
 fun SearchScreen(

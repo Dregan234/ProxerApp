@@ -2,9 +2,13 @@ package me.proxer.tv.ui.theme
 
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.MaterialTheme
@@ -162,14 +166,45 @@ object TvDimens {
     val HomePosterWidth = 136.dp
     val RelatedPosterWidth = 124.dp
     val SearchPosterWidth = 168.dp
+
+    private const val ReferenceWidthDp = 960f
+    private const val ReferenceHeightDp = 540f
+
+    /**
+     * Scales the 960x540dp design canvas to the actual TV logical size, so the whole UI grows or shrinks
+     * proportionally with the device instead of keeping fixed dp sizes.
+     */
+    fun densityFor(systemDensity: Density, screenWidthDp: Int, screenHeightDp: Int): Density {
+        if (screenWidthDp <= 0 || screenHeightDp <= 0) return systemDensity
+
+        val scale = minOf(
+            screenWidthDp.toFloat() / ReferenceWidthDp,
+            screenHeightDp.toFloat() / ReferenceHeightDp
+        )
+
+        return Density(
+            density = systemDensity.density * scale,
+            fontScale = systemDensity.fontScale
+        )
+    }
 }
 
 @Composable
 fun ProxerTvTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = ProxerTvColorScheme,
-        shapes = ProxerTvShapes,
-        typography = ProxerTvTypography,
-        content = content
+    val configuration = LocalConfiguration.current
+    val systemDensity = LocalDensity.current
+    val scaledDensity = TvDimens.densityFor(
+        systemDensity = systemDensity,
+        screenWidthDp = configuration.screenWidthDp,
+        screenHeightDp = configuration.screenHeightDp
     )
+
+    CompositionLocalProvider(LocalDensity provides scaledDensity) {
+        MaterialTheme(
+            colorScheme = ProxerTvColorScheme,
+            shapes = ProxerTvShapes,
+            typography = ProxerTvTypography,
+            content = content
+        )
+    }
 }
